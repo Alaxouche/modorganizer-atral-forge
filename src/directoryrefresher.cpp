@@ -328,6 +328,7 @@ struct ModThread
   int prio = -1;
   std::vector<std::wstring> archives;
   const std::set<std::wstring>* enabledArchives = nullptr;
+  const std::vector<std::wstring>* loadOrder     = nullptr;
   DirectoryStats* stats                         = nullptr;
   env::DirectoryWalker walker;
 
@@ -356,18 +357,8 @@ struct ModThread
     ds->addFromOrigin(walker, modName, path, prio, *stats);
 
     if (Settings::instance().archiveParsing()) {
-      QStringList loadOrder;
-      auto gamePlugins = gameFeatures->gameFeature<GamePlugins>();
-      if (gamePlugins) {
-        loadOrder = gamePlugins->getLoadOrder();
-      }
-
-      std::vector<std::wstring> lo;
-      for (auto&& s : loadOrder) {
-        lo.push_back(s.toStdWString());
-      }
-
-      ds->addFromAllBSAs(modName, path, prio, archives, *enabledArchives, lo, *stats);
+      ds->addFromAllBSAs(modName, path, prio, archives, *enabledArchives, *loadOrder,
+                         *stats);
     }
 
     if (progress) {
@@ -407,6 +398,18 @@ void DirectoryRefresher::addMultipleModsFilesToStructure(
     enabledArchives.insert(a.toStdWString());
   }
 
+  std::vector<std::wstring> loadOrder;
+  if (Settings::instance().archiveParsing()) {
+    auto gamePlugins = m_Core.gameFeatures().gameFeature<GamePlugins>();
+    if (gamePlugins) {
+      QStringList lo = gamePlugins->getLoadOrder();
+      loadOrder.reserve(lo.size());
+      for (auto&& s : lo) {
+        loadOrder.push_back(s.toStdWString());
+      }
+    }
+  }
+
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const auto& e  = entries[i];
     const int prio = e.priority + 1;
@@ -440,7 +443,8 @@ void DirectoryRefresher::addMultipleModsFilesToStructure(
 
         mt.enabledArchives = &enabledArchives;
 
-        mt.stats = &stats[i];
+        mt.loadOrder = &loadOrder;
+        mt.stats     = &stats[i];
 
         mt.wakeup();
       }
