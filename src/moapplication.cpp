@@ -351,6 +351,10 @@ MOApplication::MOApplication(int& argc, char** argv) : QApplication(argc, argv)
   addDllsToPath();
 
   themefixes::install(*this);
+
+  // When MO2 is launched by nxmhandler, CWD is set to `C:\Windows\System32`.
+  // QtWebEngineProcess crashes if CWD is not set to the application directory.
+  QDir::setCurrent(QCoreApplication::applicationDirPath());
 }
 
 OrganizerCore& MOApplication::core()
