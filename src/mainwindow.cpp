@@ -1919,13 +1919,22 @@ void MainWindow::updateBSAList(const QStringList& defaultArchives,
                fileName.endsWith(".esl", Qt::CaseInsensitive);
       });
 
+  // an archive is associated with an active plugin whose base name starts its name;
+  // the base names are collected once so that a large list of plugins is not walked
+  // for every archive
+  QSet<QString> activePluginNames;
+  for (const QString& pluginName : plugins) {
+    QFileInfo pluginInfo(pluginName);
+    if (m_OrganizerCore.pluginList()->state(pluginInfo.fileName()) ==
+        IPluginList::STATE_ACTIVE) {
+      activePluginNames.insert(pluginInfo.completeBaseName().toCaseFolded());
+    }
+  }
+
   auto hasAssociatedPlugin = [&](const QString& bsaName) -> bool {
-    for (const QString& pluginName : plugins) {
-      QFileInfo pluginInfo(pluginName);
-      if (bsaName.startsWith(QFileInfo(pluginName).completeBaseName(),
-                             Qt::CaseInsensitive) &&
-          (m_OrganizerCore.pluginList()->state(pluginInfo.fileName()) ==
-           IPluginList::STATE_ACTIVE)) {
+    const QString name = bsaName.toCaseFolded();
+    for (qsizetype length = 0; length <= name.size(); ++length) {
+      if (activePluginNames.contains(name.left(length))) {
         return true;
       }
     }

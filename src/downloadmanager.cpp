@@ -79,25 +79,56 @@ DownloadManager::DownloadInfo::createNew(const ModRepositoryFileInfo* fileInfo,
   return info;
 }
 
+DownloadManager::DownloadInfo::MetaData
+DownloadManager::DownloadInfo::readMetaData(const QString& metaFileName)
+{
+  QSettings metaFile(metaFileName, QSettings::IniFormat);
+
+  MetaData meta;
+  meta.removed       = metaFile.value("removed", false).toBool();
+  meta.paused        = metaFile.value("paused", false).toBool();
+  meta.uninstalled   = metaFile.value("uninstalled", false).toBool();
+  meta.installed     = metaFile.value("installed", false).toBool();
+  meta.url           = metaFile.value("url", "").toString();
+  meta.gameName      = metaFile.value("gameName", "").toString();
+  meta.modID         = metaFile.value("modID", 0).toInt();
+  meta.fileID        = metaFile.value("fileID", 0).toInt();
+  meta.name          = metaFile.value("name", "").toString();
+  meta.modName       = metaFile.value("modName", "").toString();
+  meta.description   = metaFile.value("description").toString();
+  meta.version       = metaFile.value("version", "0").toString();
+  meta.newestVersion = metaFile.value("newestVersion", "0").toString();
+  meta.category      = metaFile.value("category", 0).toInt();
+  meta.fileCategory  = metaFile.value("fileCategory", 0).toInt();
+  meta.repository    = metaFile.value("repository", "Nexus").toString();
+  meta.userData      = metaFile.value("userData").toMap();
+  return meta;
+}
+
 DownloadManager::DownloadInfo*
 DownloadManager::DownloadInfo::createFromMeta(const QString& filePath, bool showHidden,
                                               const QString outputDirectory,
                                               std::optional<uint64_t> fileSize)
 {
-  DownloadInfo* info = new DownloadInfo;
+  return createFromMetaData(readMetaData(filePath + ".meta"), filePath, showHidden,
+                            outputDirectory, fileSize);
+}
 
-  QString metaFileName = filePath + ".meta";
-  QFileInfo metaFileInfo(metaFileName);
+DownloadManager::DownloadInfo* DownloadManager::DownloadInfo::createFromMetaData(
+    const MetaData& meta, const QString& filePath, bool showHidden,
+    const QString outputDirectory, std::optional<uint64_t> fileSize)
+{
+  QFileInfo metaFileInfo(filePath + ".meta");
   if (QDir::fromNativeSeparators(metaFileInfo.path())
           .compare(QDir::fromNativeSeparators(outputDirectory), Qt::CaseInsensitive) !=
       0)
     return nullptr;
-  QSettings metaFile(metaFileName, QSettings::IniFormat);
-  if (!showHidden && metaFile.value("removed", false).toBool()) {
+  if (!showHidden && meta.removed) {
     return nullptr;
-  } else {
-    info->m_Hidden = metaFile.value("removed", false).toBool();
   }
+
+  DownloadInfo* info = new DownloadInfo;
+  info->m_Hidden     = meta.removed;
 
   QString fileName = QFileInfo(filePath).fileName();
 
@@ -108,11 +139,11 @@ DownloadManager::DownloadInfo::createFromMeta(const QString& filePath, bool show
   } else {
     info->m_FileName = fileName;
 
-    if (metaFile.value("paused", false).toBool()) {
+    if (meta.paused) {
       info->m_State = STATE_PAUSED;
-    } else if (metaFile.value("uninstalled", false).toBool()) {
+    } else if (meta.uninstalled) {
       info->m_State = STATE_UNINSTALLED;
-    } else if (metaFile.value("installed", false).toBool()) {
+    } else if (meta.installed) {
       info->m_State = STATE_INSTALLED;
     } else {
       info->m_State = STATE_READY;
@@ -124,30 +155,26 @@ DownloadManager::DownloadInfo::createFromMeta(const QString& filePath, bool show
   info->m_TotalSize      = fileSize ? *fileSize : QFileInfo(filePath).size();
   info->m_PreResumeSize  = info->m_TotalSize;
   info->m_CurrentUrl     = 0;
-  info->m_Urls           = metaFile.value("url", "").toString().split(";");
+  info->m_Urls           = meta.url.split(";");
   info->m_Tries          = 0;
   info->m_TaskProgressId = TaskProgressManager::instance().getId();
-  QString gameName       = metaFile.value("gameName", "").toString();
-  int modID              = metaFile.value("modID", 0).toInt();
-  int fileID             = metaFile.value("fileID", 0).toInt();
-  info->m_FileInfo       = new ModRepositoryFileInfo(gameName, modID, fileID);
-  info->m_FileInfo->name = metaFile.value("name", "").toString();
+  info->m_FileInfo = new ModRepositoryFileInfo(meta.gameName, meta.modID, meta.fileID);
+  info->m_FileInfo->name = meta.name;
   if (info->m_FileInfo->name == "0") {
     // bug in earlier version
     info->m_FileInfo->name = "";
   }
-  info->m_FileInfo->modName     = metaFile.value("modName", "").toString();
-  info->m_FileInfo->gameName    = gameName;
-  info->m_FileInfo->modID       = modID;
-  info->m_FileInfo->fileID      = fileID;
-  info->m_FileInfo->description = metaFile.value("description").toString();
-  info->m_FileInfo->version.parse(metaFile.value("version", "0").toString());
-  info->m_FileInfo->newestVersion.parse(
-      metaFile.value("newestVersion", "0").toString());
-  info->m_FileInfo->categoryID   = metaFile.value("category", 0).toInt();
-  info->m_FileInfo->fileCategory = metaFile.value("fileCategory", 0).toInt();
-  info->m_FileInfo->repository   = metaFile.value("repository", "Nexus").toString();
-  info->m_FileInfo->userData     = metaFile.value("userData").toMap();
+  info->m_FileInfo->modName     = meta.modName;
+  info->m_FileInfo->gameName    = meta.gameName;
+  info->m_FileInfo->modID       = meta.modID;
+  info->m_FileInfo->fileID      = meta.fileID;
+  info->m_FileInfo->description = meta.description;
+  info->m_FileInfo->version.parse(meta.version);
+  info->m_FileInfo->newestVersion.parse(meta.newestVersion);
+  info->m_FileInfo->categoryID   = meta.category;
+  info->m_FileInfo->fileCategory = meta.fileCategory;
+  info->m_FileInfo->repository   = meta.repository;
+  info->m_FileInfo->userData     = meta.userData;
   info->m_Reply                  = nullptr;
 
   return info;
@@ -360,13 +387,50 @@ void DownloadManager::refreshList()
 
     QDir dir(QDir::fromNativeSeparators(m_OutputDirectory));
 
+    // the folder is listed once: the listing gives the name, write time and size of
+    // every file, which is all that is needed to tell orphans and changed .meta files
+    struct ListedFile
+    {
+      std::wstring name;
+      std::wstring lowerName;
+      FILETIME writeTime;
+      uint64_t size;
+    };
+
+    std::vector<ListedFile> listedFiles;
+    env::forEachEntry(QDir::toNativeSeparators(m_OutputDirectory).toStdWString(),
+                      &listedFiles, nullptr, nullptr,
+                      [](void* data, std::wstring_view f, FILETIME t, uint64_t size) {
+                        static_cast<std::vector<ListedFile>*>(data)->push_back(
+                            {std::wstring(f), MOShared::ToLowerCopy(f), t, size});
+                      });
+
+    std::unordered_map<std::wstring_view, const ListedFile*> filesByName;
+    filesByName.reserve(listedFiles.size());
+    for (const ListedFile& file : listedFiles) {
+      filesByName.emplace(file.lowerName, &file);
+    }
+
     // find orphaned meta files and delete them (sounds cruel but it's better for
     // everyone)
+    constexpr std::wstring_view metaSuffix = L".meta";
     QStringList orphans;
-    QStringList metaFiles = dir.entryList(QStringList() << "*.meta");
-    foreach (const QString& metaFile, metaFiles) {
-      QString baseFile = metaFile.left(metaFile.length() - 5);
-      if (!QFile::exists(dir.absoluteFilePath(baseFile))) {
+    for (const ListedFile& file : listedFiles) {
+      if (!file.lowerName.ends_with(metaSuffix)) {
+        continue;
+      }
+      const std::wstring_view baseName =
+          std::wstring_view(file.lowerName)
+              .substr(0, file.lowerName.size() - metaSuffix.size());
+      if (filesByName.contains(baseName)) {
+        continue;
+      }
+      // not in the listing, which skips directories and has no attributes; these are
+      // rare enough to ask the disk, and to treat as before
+      const QString metaFile = QString::fromStdWString(file.name);
+      const QString baseFile = metaFile.left(metaFile.length() - 5);
+      if (!QFile::exists(dir.absoluteFilePath(baseFile)) &&
+          !QFileInfo(dir.absoluteFilePath(metaFile)).isHidden()) {
         orphans.append(dir.absoluteFilePath(metaFile));
       }
     }
@@ -377,59 +441,80 @@ void DownloadManager::refreshList()
 
     std::set<std::wstring> seen;
 
-    struct Context
-    {
-      DownloadManager& self;
-      std::set<std::wstring>& seen;
-      std::vector<std::wstring>& extensions;
-    };
-
-    Context cx = {*this, seen, nameFilters};
-
     for (auto&& d : m_ActiveDownloads) {
-      cx.seen.insert(d->m_FileName.toLower().toStdWString());
-      cx.seen.insert(
+      seen.insert(d->m_FileName.toLower().toStdWString());
+      seen.insert(
           QFileInfo(d->m_Output.fileName()).fileName().toLower().toStdWString());
     }
 
-    env::forEachEntry(
-        QDir::toNativeSeparators(m_OutputDirectory).toStdWString(), &cx, nullptr,
-        nullptr, [](void* data, std::wstring_view f, FILETIME, uint64_t size) {
-          auto& cx = *static_cast<Context*>(data);
+    static const bool verifyMetaCache =
+        qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
 
-          std::wstring lc = MOShared::ToLowerCopy(f);
+    const auto metaDataOf = [&](const QString& metaPath,
+                                const std::wstring& lowerName) {
+      const auto listed = filesByName.find(lowerName);
+      if (listed == filesByName.end()) {
+        return DownloadInfo::readMetaData(metaPath);
+      }
 
-          bool interestingExt = false;
-          for (auto&& ext : cx.extensions) {
-            if (lc.ends_with(ext)) {
-              interestingExt = true;
-              break;
-            }
-          }
+      const FILETIME writeTime = listed->second->writeTime;
+      const uint64_t size      = listed->second->size;
 
-          if (!interestingExt) {
-            return;
-          }
+      const auto cached = m_MetaCache.find(lowerName);
+      if (cached != m_MetaCache.end() && cached->second.size == size &&
+          CompareFileTime(&cached->second.writeTime, &writeTime) == 0) {
+        if (verifyMetaCache &&
+            !(cached->second.data == DownloadInfo::readMetaData(metaPath))) {
+          log::error("meta cache: {} is stale", metaPath);
+        }
+        return cached->second.data;
+      }
 
-          if (cx.seen.contains(lc)) {
-            return;
-          }
+      DownloadInfo::MetaData data = DownloadInfo::readMetaData(metaPath);
+      m_MetaCache.insert_or_assign(lowerName, CachedMetaData{writeTime, size, data});
+      return data;
+    };
 
-          QString fileName = QDir::fromNativeSeparators(cx.self.m_OutputDirectory) +
-                             "/" + QString::fromWCharArray(f.data(), f.size());
+    for (const ListedFile& file : listedFiles) {
+      const std::wstring& lc = file.lowerName;
 
-          DownloadInfo* info = DownloadInfo::createFromMeta(
-              fileName, cx.self.m_ShowHidden, cx.self.m_OutputDirectory, size);
+      bool interestingExt = false;
+      for (auto&& ext : nameFilters) {
+        if (lc.ends_with(ext)) {
+          interestingExt = true;
+          break;
+        }
+      }
 
-          if (info == nullptr) {
-            return;
-          }
+      if (!interestingExt) {
+        continue;
+      }
 
-          cx.self.m_ActiveDownloads.push_front(info);
-          cx.seen.insert(std::move(lc));
-          cx.seen.insert(
-              QFileInfo(info->m_Output.fileName()).fileName().toLower().toStdWString());
-        });
+      if (seen.contains(lc)) {
+        continue;
+      }
+
+      QString fileName = QDir::fromNativeSeparators(m_OutputDirectory) + "/" +
+                         QString::fromWCharArray(file.name.data(), file.name.size());
+
+      DownloadInfo* info = DownloadInfo::createFromMetaData(
+          metaDataOf(fileName + ".meta", lc + std::wstring(metaSuffix)), fileName,
+          m_ShowHidden, m_OutputDirectory, file.size);
+
+      if (info == nullptr) {
+        continue;
+      }
+
+      m_ActiveDownloads.push_front(info);
+      seen.insert(lc);
+      seen.insert(
+          QFileInfo(info->m_Output.fileName()).fileName().toLower().toStdWString());
+    }
+
+    // entries of files that are gone would only pile up
+    std::erase_if(m_MetaCache, [&](const auto& entry) {
+      return !filesByName.contains(entry.first);
+    });
 
     log::debug("saw {} downloads", m_ActiveDownloads.size());
 
