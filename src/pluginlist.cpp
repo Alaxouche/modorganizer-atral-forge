@@ -242,10 +242,13 @@ void PluginList::refresh(const QString& profileName,
         originName           = modInfo->name();
       }
 
+      const QString fullPath = ToQString(current->getFullPath());
+
       m_ESPs.emplace_back(filename, forceLoaded, forceEnabled, forceDisabled,
-                          originName, ToQString(current->getFullPath()), hasIni,
-                          loadedArchives, lightPluginsAreSupported,
-                          mediumPluginsAreSupported);
+                          originName, fullPath, hasIni, loadedArchives,
+                          headerOf(fullPath, current->getFileTime(),
+                                   lightPluginsAreSupported,
+                                   mediumPluginsAreSupported));
       m_ESPs.rbegin()->priority = -1;
     } catch (const std::exception& e) {
       reportError(tr("failed to update esp info for file %1 (source id: %2), error: %3")
@@ -1813,31 +1816,25 @@ QModelIndex PluginList::parent(const QModelIndex&) const
 PluginList::ESPInfo::ESPInfo(const QString& name, bool forceLoaded, bool forceEnabled,
                              bool forceDisabled, const QString& originName,
                              const QString& fullPath, bool hasIni,
-                             std::set<QString> archives, bool lightSupported,
-                             bool mediumSupported)
+                             std::set<QString> archives,
+                             const std::optional<PluginHeader>& header)
     : name(name), fullPath(fullPath), enabled(forceLoaded), forceLoaded(forceLoaded),
       forceEnabled(forceEnabled), forceDisabled(forceDisabled), priority(0),
       loadOrder(-1), originName(originName), hasIni(hasIni),
       archives(archives.begin(), archives.end()), modSelected(false)
 {
-  try {
-    ESP::File file(ToWString(fullPath));
+  if (header) {
     auto extension     = name.right(3).toLower();
     hasMasterExtension = (extension == "esm");
     hasLightExtension  = (extension == "esl");
-    isMasterFlagged    = file.isMaster();
-    isLightFlagged     = lightSupported && file.isLight(mediumSupported);
-    isMediumFlagged    = mediumSupported && file.isMedium();
-    hasNoRecords       = file.isDummy();
-
-    author      = QString::fromLatin1(file.author().c_str());
-    description = QString::fromLatin1(file.description().c_str());
-
-    for (auto&& m : file.masters()) {
-      masters.insert(QString::fromStdString(m));
-    }
-  } catch (const std::exception& e) {
-    log::error("failed to parse plugin file {}: {}", fullPath, e.what());
+    isMasterFlagged    = header->isMasterFlagged;
+    isLightFlagged     = header->isLightFlagged;
+    isMediumFlagged    = header->isMediumFlagged;
+    hasNoRecords       = header->hasNoRecords;
+    author             = header->author;
+    description        = header->description;
+    masters            = header->masters;
+  } else {
     hasMasterExtension = false;
     hasLightExtension  = false;
     isMasterFlagged    = false;
@@ -1845,6 +1842,62 @@ PluginList::ESPInfo::ESPInfo(const QString& name, bool forceLoaded, bool forceEn
     isLightFlagged     = false;
     hasNoRecords       = false;
   }
+}
+
+std::optional<PluginList::PluginHeader> PluginList::readHeader(const QString& fullPath,
+                                                               bool lightSupported,
+                                                               bool mediumSupported)
+{
+  try {
+    ESP::File file(ToWString(fullPath));
+
+    PluginHeader header;
+    header.isMasterFlagged = file.isMaster();
+    header.isLightFlagged  = lightSupported && file.isLight(mediumSupported);
+    header.isMediumFlagged = mediumSupported && file.isMedium();
+    header.hasNoRecords    = file.isDummy();
+    header.author          = QString::fromLatin1(file.author().c_str());
+    header.description     = QString::fromLatin1(file.description().c_str());
+
+    for (auto&& m : file.masters()) {
+      header.masters.insert(QString::fromStdString(m));
+    }
+
+    return header;
+  } catch (const std::exception& e) {
+    log::error("failed to parse plugin file {}: {}", fullPath, e.what());
+    return std::nullopt;
+  }
+}
+
+std::optional<PluginList::PluginHeader> PluginList::headerOf(const QString& fullPath,
+                                                             FILETIME fileTime,
+                                                             bool lightSupported,
+                                                             bool mediumSupported)
+{
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
+
+  if (const auto cached = m_HeaderCache.find(fullPath);
+      cached != m_HeaderCache.end() &&
+      CompareFileTime(&cached->second.fileTime, &fileTime) == 0) {
+    if (verify && readHeader(fullPath, lightSupported, mediumSupported) !=
+                      cached->second.header) {
+      log::error("meta cache: {} is stale", fullPath);
+    }
+    return cached->second.header;
+  }
+
+  std::optional<PluginHeader> header =
+      readHeader(fullPath, lightSupported, mediumSupported);
+
+  // failures are not kept, so that each refresh still reports them
+  if (header) {
+    m_HeaderCache.insert_or_assign(fullPath, CachedHeader{fileTime, *header});
+  } else {
+    m_HeaderCache.erase(fullPath);
+  }
+
+  return header;
 }
 
 void PluginList::managedGameChanged(const IPluginGame* gamePlugin)
