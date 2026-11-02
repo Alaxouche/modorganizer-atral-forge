@@ -11,9 +11,11 @@
 
 #include <QApplication>
 #include <QDirIterator>
+#include <QMutex>
 #include <QSettings>
 
 #include <sstream>
+#include <unordered_map>
 
 using namespace MOBase;
 using namespace MOShared;
@@ -82,25 +84,108 @@ bool ModInfoRegular::isEmpty() const
   return false;
 }
 
-void ModInfoRegular::readMeta()
+ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)
 {
-  QSettings metaFile(m_Path + "/meta.ini", QSettings::IniFormat);
-  m_Comments           = metaFile.value("comments", "").toString();
-  m_Notes              = metaFile.value("notes", "").toString();
-  QString tempGameName = metaFile.value("gameName", m_GameName).toString();
+  QSettings metaFile(metaPath, QSettings::IniFormat);
+
+  MetaData meta;
+  meta.comments = metaFile.value("comments", "").toString();
+  meta.notes    = metaFile.value("notes", "").toString();
+  if (metaFile.contains("gameName")) {
+    meta.gameName = metaFile.value("gameName").toString();
+  }
+  meta.nexusID = metaFile.value("modid", -1).toInt();
+  meta.version.parse(metaFile.value("version", "").toString());
+  meta.newestVersion    = metaFile.value("newestVersion", "").toString();
+  meta.ignoredVersion   = metaFile.value("ignoredVersion", "").toString();
+  meta.installationFile = metaFile.value("installationFile", "").toString();
+  meta.nexusDescription = metaFile.value("nexusDescription", "").toString();
+  meta.nexusFileStatus  = metaFile.value("nexusFileStatus", "1").toInt();
+  meta.nexusCategory    = metaFile.value("nexusCategory", 0).toInt();
+  meta.repository       = metaFile.value("repository", "Nexus").toString();
+  meta.converted        = metaFile.value("converted", false).toBool();
+  meta.validated        = metaFile.value("validated", false).toBool();
+  meta.customURL        = metaFile.value("url").toString();
+  if (metaFile.contains("hasCustomURL")) {
+    meta.hasCustomURL = metaFile.value("hasCustomURL").toBool();
+  }
+
+  meta.lastNexusQuery = QDateTime::fromString(
+      metaFile.value("lastNexusQuery", "").toString(), Qt::ISODate);
+  meta.lastNexusUpdate = QDateTime::fromString(
+      metaFile.value("lastNexusUpdate", "").toString(), Qt::ISODate);
+  if (metaFile.contains("nexusLastModified")) {
+    meta.nexusLastModified = QDateTime::fromString(
+        metaFile.value("nexusLastModified").toString(), Qt::ISODate);
+  }
+  meta.color   = metaFile.value("color", QColor()).value<QColor>();
+  meta.tracked = metaFile.value("tracked", false).toBool();
+  if (metaFile.contains("endorsed")) {
+    if (metaFile.value("endorsed").canConvert<int>()) {
+      using ut = std::underlying_type_t<EndorsedState>;
+      switch (metaFile.value("endorsed").toInt()) {
+      case static_cast<ut>(EndorsedState::ENDORSED_FALSE):
+        meta.endorsed = EndorsedState::ENDORSED_FALSE;
+        break;
+      case static_cast<ut>(EndorsedState::ENDORSED_TRUE):
+        meta.endorsed = EndorsedState::ENDORSED_TRUE;
+        break;
+      case static_cast<ut>(EndorsedState::ENDORSED_NEVER):
+        meta.endorsed = EndorsedState::ENDORSED_NEVER;
+        break;
+      default:
+        meta.endorsed = EndorsedState::ENDORSED_UNKNOWN;
+        break;
+      }
+    } else {
+      meta.endorsed = metaFile.value("endorsed", false).toBool()
+                          ? EndorsedState::ENDORSED_TRUE
+                          : EndorsedState::ENDORSED_FALSE;
+    }
+  }
+
+  meta.categories = metaFile.value("category", "").toString();
+
+  int numFiles = metaFile.beginReadArray("installedFiles");
+  for (int i = 0; i < numFiles; ++i) {
+    metaFile.setArrayIndex(i);
+    meta.installedFileIDs.insert(std::make_pair(metaFile.value("modid").toInt(),
+                                                metaFile.value("fileid").toInt()));
+  }
+  metaFile.endArray();
+
+  // Plugin settings:
+  metaFile.beginGroup("Plugins");
+  for (auto pluginName : metaFile.childGroups()) {
+    metaFile.beginGroup(pluginName);
+    for (auto settingKey : metaFile.childKeys()) {
+      meta.pluginSettings[pluginName][settingKey] = metaFile.value(settingKey);
+    }
+    metaFile.endGroup();
+  }
+  metaFile.endGroup();
+
+  return meta;
+}
+
+void ModInfoRegular::applyMetaData(const MetaData& meta)
+{
+  m_Comments                 = meta.comments;
+  m_Notes                    = meta.notes;
+  const QString tempGameName = meta.gameName.value_or(m_GameName);
   if (tempGameName.size())
     m_GameName = tempGameName;
-  m_NexusID = metaFile.value("modid", -1).toInt();
-  m_Version.parse(metaFile.value("version", "").toString());
-  m_NewestVersion    = metaFile.value("newestVersion", "").toString();
-  m_IgnoredVersion   = metaFile.value("ignoredVersion", "").toString();
-  m_InstallationFile = metaFile.value("installationFile", "").toString();
-  m_NexusDescription = metaFile.value("nexusDescription", "").toString();
-  m_NexusFileStatus  = metaFile.value("nexusFileStatus", "1").toInt();
-  m_NexusCategory    = metaFile.value("nexusCategory", 0).toInt();
-  m_Repository       = metaFile.value("repository", "Nexus").toString();
-  m_Converted        = metaFile.value("converted", false).toBool();
-  m_Validated        = metaFile.value("validated", false).toBool();
+  m_NexusID          = meta.nexusID;
+  m_Version          = meta.version;
+  m_NewestVersion    = meta.newestVersion;
+  m_IgnoredVersion   = meta.ignoredVersion;
+  m_InstallationFile = meta.installationFile;
+  m_NexusDescription = meta.nexusDescription;
+  m_NexusFileStatus  = meta.nexusFileStatus;
+  m_NexusCategory    = meta.nexusCategory;
+  m_Repository       = meta.repository;
+  m_Converted        = meta.converted;
+  m_Validated        = meta.validated;
 
   // this handles changes to how the URL works after 2.2.0
   //
@@ -149,10 +234,10 @@ void ModInfoRegular::readMeta()
   //        from a user manually entering a url, and so is handled as such)
 
   // always read the url
-  m_CustomURL = metaFile.value("url").toString();
+  m_CustomURL = meta.customURL;
 
-  if (metaFile.contains("hasCustomURL")) {
-    m_HasCustomURL = metaFile.value("hasCustomURL").toBool();
+  if (meta.hasCustomURL) {
+    m_HasCustomURL = *meta.hasCustomURL;
   } else {
     if (m_NexusID > 0) {
       // the mod id is valid, disable the custom url
@@ -165,45 +250,21 @@ void ModInfoRegular::readMeta()
     }
   }
 
-  m_LastNexusQuery = QDateTime::fromString(
-      metaFile.value("lastNexusQuery", "").toString(), Qt::ISODate);
-  m_LastNexusUpdate = QDateTime::fromString(
-      metaFile.value("lastNexusUpdate", "").toString(), Qt::ISODate);
-  m_NexusLastModified = QDateTime::fromString(
-      metaFile.value("nexusLastModified", QDateTime::currentDateTimeUtc()).toString(),
-      Qt::ISODate);
-  m_NexusCategory = metaFile.value("nexusCategory", 0).toInt();
-  m_Color         = metaFile.value("color", QColor()).value<QColor>();
-  m_TrackedState  = metaFile.value("tracked", false).toBool()
-                        ? TrackedState::TRACKED_TRUE
-                        : TrackedState::TRACKED_FALSE;
-  if (metaFile.contains("endorsed")) {
-    if (metaFile.value("endorsed").canConvert<int>()) {
-      using ut = std::underlying_type_t<EndorsedState>;
-      switch (metaFile.value("endorsed").toInt()) {
-      case static_cast<ut>(EndorsedState::ENDORSED_FALSE):
-        m_EndorsedState = EndorsedState::ENDORSED_FALSE;
-        break;
-      case static_cast<ut>(EndorsedState::ENDORSED_TRUE):
-        m_EndorsedState = EndorsedState::ENDORSED_TRUE;
-        break;
-      case static_cast<ut>(EndorsedState::ENDORSED_NEVER):
-        m_EndorsedState = EndorsedState::ENDORSED_NEVER;
-        break;
-      default:
-        m_EndorsedState = EndorsedState::ENDORSED_UNKNOWN;
-        break;
-      }
-    } else {
-      m_EndorsedState = metaFile.value("endorsed", false).toBool()
-                            ? EndorsedState::ENDORSED_TRUE
-                            : EndorsedState::ENDORSED_FALSE;
-    }
+  m_LastNexusQuery  = meta.lastNexusQuery;
+  m_LastNexusUpdate = meta.lastNexusUpdate;
+  m_NexusLastModified =
+      meta.nexusLastModified
+          ? *meta.nexusLastModified
+          : QDateTime::fromString(QVariant(QDateTime::currentDateTimeUtc()).toString(),
+                                  Qt::ISODate);
+  m_Color = meta.color;
+  m_TrackedState =
+      meta.tracked ? TrackedState::TRACKED_TRUE : TrackedState::TRACKED_FALSE;
+  if (meta.endorsed) {
+    m_EndorsedState = *meta.endorsed;
   }
 
-  QString categoriesString = metaFile.value("category", "").toString();
-
-  QStringList categories = categoriesString.split(',', Qt::SkipEmptyParts);
+  QStringList categories = meta.categories.split(',', Qt::SkipEmptyParts);
   for (QStringList::iterator iter = categories.begin(); iter != categories.end();
        ++iter) {
     bool ok        = false;
@@ -221,26 +282,56 @@ void ModInfoRegular::readMeta()
     }
   }
 
-  int numFiles = metaFile.beginReadArray("installedFiles");
-  for (int i = 0; i < numFiles; ++i) {
-    metaFile.setArrayIndex(i);
-    m_InstalledFileIDs.insert(std::make_pair(metaFile.value("modid").toInt(),
-                                             metaFile.value("fileid").toInt()));
-  }
-  metaFile.endArray();
-
-  // Plugin settings:
-  metaFile.beginGroup("Plugins");
-  for (auto pluginName : metaFile.childGroups()) {
-    metaFile.beginGroup(pluginName);
-    for (auto settingKey : metaFile.childKeys()) {
-      m_PluginSettings[pluginName][settingKey] = metaFile.value(settingKey);
-    }
-    metaFile.endGroup();
-  }
-  metaFile.endGroup();
+  m_InstalledFileIDs.insert(meta.installedFileIDs.begin(), meta.installedFileIDs.end());
+  m_PluginSettings = meta.pluginSettings;
 
   m_MetaInfoChanged = false;
+}
+
+void ModInfoRegular::readMeta()
+{
+  // A full refresh recreates every mod, which would otherwise parse every meta.ini on
+  // the UI thread. What a meta.ini holds is kept for as long as its write time and size
+  // stay the same.
+  struct CachedMetaData
+  {
+    FILETIME writeTime;
+    DWORD sizeHigh;
+    DWORD sizeLow;
+    MetaData data;
+  };
+
+  static QMutex mutex;
+  static std::unordered_map<QString, CachedMetaData> cache;
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
+
+  const QString metaPath = m_Path + "/meta.ini";
+
+  WIN32_FILE_ATTRIBUTE_DATA attributes;
+  if (!GetFileAttributesExW(metaPath.toStdWString().c_str(), GetFileExInfoStandard,
+                            &attributes)) {
+    applyMetaData(readMetaData(metaPath));
+    return;
+  }
+
+  QMutexLocker lock(&mutex);
+
+  const auto cached = cache.find(metaPath);
+  if (cached != cache.end() && cached->second.sizeHigh == attributes.nFileSizeHigh &&
+      cached->second.sizeLow == attributes.nFileSizeLow &&
+      CompareFileTime(&cached->second.writeTime, &attributes.ftLastWriteTime) == 0) {
+    if (verify && !(cached->second.data == readMetaData(metaPath))) {
+      log::error("meta cache: {} is stale", metaPath);
+    }
+    applyMetaData(cached->second.data);
+    return;
+  }
+
+  MetaData meta = readMetaData(metaPath);
+  applyMetaData(meta);
+  cache.insert_or_assign(
+      metaPath, CachedMetaData{attributes.ftLastWriteTime, attributes.nFileSizeHigh,
+                               attributes.nFileSizeLow, std::move(meta)});
 }
 
 void ModInfoRegular::saveMeta()

@@ -404,6 +404,43 @@ public:
 
   void readMeta() override;
 
+private:
+  // what a meta.ini holds, as readMeta() uses it
+  struct MetaData
+  {
+    QString comments;
+    QString notes;
+    std::optional<QString> gameName;
+    int nexusID;
+    MOBase::VersionInfo version;
+    MOBase::VersionInfo newestVersion;
+    MOBase::VersionInfo ignoredVersion;
+    QString installationFile;
+    QString nexusDescription;
+    int nexusFileStatus;
+    int nexusCategory;
+    QString repository;
+    bool converted;
+    bool validated;
+    QString customURL;
+    std::optional<bool> hasCustomURL;
+    QDateTime lastNexusQuery;
+    QDateTime lastNexusUpdate;
+    std::optional<QDateTime> nexusLastModified;
+    QColor color;
+    bool tracked;
+    std::optional<MOBase::EndorsedState> endorsed;
+    QString categories;
+    std::set<std::pair<int, int>> installedFileIDs;
+    std::map<QString, std::map<QString, QVariant>> pluginSettings;
+
+    bool operator==(const MetaData&) const = default;
+  };
+
+  static MetaData readMetaData(const QString& metaPath);
+  void applyMetaData(const MetaData& meta);
+
+public:
   virtual void setHasCustomURL(bool b) override;
   virtual bool hasCustomURL() const override;
   virtual void setCustomURL(QString const&) override;
