@@ -99,8 +99,8 @@ private:
       QString name;
       QString modName;
       QString description;
-      QString version;
-      QString newestVersion;
+      MOBase::VersionInfo version;
+      MOBase::VersionInfo newestVersion;
       int category;
       int fileCategory;
       QString repository;
@@ -645,8 +645,10 @@ private:
     FILETIME writeTime;
     uint64_t size;
     DownloadInfo::MetaData data;
+    // when the archive was created, once a sort asked for it
+    QDateTime created;
   };
-  std::unordered_map<std::wstring, CachedMetaData> m_MetaCache;
+  mutable std::unordered_map<std::wstring, CachedMetaData> m_MetaCache;
 
   QString m_OutputDirectory;
   std::set<int> m_RequestIDs;

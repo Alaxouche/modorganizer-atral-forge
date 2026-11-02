@@ -330,7 +330,7 @@ void PluginList::fixPluginRelationships()
 
   // Count the types of plugins
   int masterCount = 0;
-  for (auto plugin : m_ESPs) {
+  for (const auto& plugin : m_ESPs) {
     if (plugin.hasLightExtension || plugin.hasMasterExtension ||
         plugin.isMasterFlagged) {
       masterCount++;
@@ -358,7 +358,7 @@ void PluginList::fixPluginRelationships()
   for (int i = 0; i < m_ESPs.size(); i++) {
     ESPInfo& plugin = m_ESPs[i];
     int newPriority = plugin.priority;
-    for (auto master : plugin.masters) {
+    for (const auto& master : plugin.masters) {
       auto iter = m_ESPsByName.find(master);
       if (iter != m_ESPsByName.end()) {
         newPriority = std::max(newPriority, m_ESPs[iter->second].priority);
@@ -1665,7 +1665,7 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
   int oldPriority = m_ESPs.at(row).priority;
   if (newPriorityTemp < oldPriority) {  // moving up
     // don't allow plugins to be moved above their masters
-    for (auto master : m_ESPs[row].masters) {
+    for (const auto& master : m_ESPs[row].masters) {
       auto iter = m_ESPsByName.find(master);
       if (iter != m_ESPsByName.end()) {
         int masterPriority = m_ESPs[iter->second].priority;
@@ -1678,11 +1678,8 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
     // don't allow masters to be moved below their children
     for (int i = oldPriority + 1; i <= newPriorityTemp; i++) {
       PluginList::ESPInfo* otherInfo = &m_ESPs.at(m_ESPsByPriority[i]);
-      for (auto master : otherInfo->masters) {
-        if (master.compare(m_ESPs[row].name, Qt::CaseInsensitive) == 0) {
-          newPriorityTemp = otherInfo->priority - 1;
-          break;
-        }
+      if (otherInfo->masters.contains(m_ESPs[row].name)) {
+        newPriorityTemp = otherInfo->priority - 1;
       }
     }
   }

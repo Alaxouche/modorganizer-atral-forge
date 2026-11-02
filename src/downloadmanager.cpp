@@ -85,23 +85,23 @@ DownloadManager::DownloadInfo::readMetaData(const QString& metaFileName)
   QSettings metaFile(metaFileName, QSettings::IniFormat);
 
   MetaData meta;
-  meta.removed       = metaFile.value("removed", false).toBool();
-  meta.paused        = metaFile.value("paused", false).toBool();
-  meta.uninstalled   = metaFile.value("uninstalled", false).toBool();
-  meta.installed     = metaFile.value("installed", false).toBool();
-  meta.url           = metaFile.value("url", "").toString();
-  meta.gameName      = metaFile.value("gameName", "").toString();
-  meta.modID         = metaFile.value("modID", 0).toInt();
-  meta.fileID        = metaFile.value("fileID", 0).toInt();
-  meta.name          = metaFile.value("name", "").toString();
-  meta.modName       = metaFile.value("modName", "").toString();
-  meta.description   = metaFile.value("description").toString();
-  meta.version       = metaFile.value("version", "0").toString();
-  meta.newestVersion = metaFile.value("newestVersion", "0").toString();
-  meta.category      = metaFile.value("category", 0).toInt();
-  meta.fileCategory  = metaFile.value("fileCategory", 0).toInt();
-  meta.repository    = metaFile.value("repository", "Nexus").toString();
-  meta.userData      = metaFile.value("userData").toMap();
+  meta.removed     = metaFile.value("removed", false).toBool();
+  meta.paused      = metaFile.value("paused", false).toBool();
+  meta.uninstalled = metaFile.value("uninstalled", false).toBool();
+  meta.installed   = metaFile.value("installed", false).toBool();
+  meta.url         = metaFile.value("url", "").toString();
+  meta.gameName    = metaFile.value("gameName", "").toString();
+  meta.modID       = metaFile.value("modID", 0).toInt();
+  meta.fileID      = metaFile.value("fileID", 0).toInt();
+  meta.name        = metaFile.value("name", "").toString();
+  meta.modName     = metaFile.value("modName", "").toString();
+  meta.description = metaFile.value("description").toString();
+  meta.version.parse(metaFile.value("version", "0").toString());
+  meta.newestVersion.parse(metaFile.value("newestVersion", "0").toString());
+  meta.category     = metaFile.value("category", 0).toInt();
+  meta.fileCategory = metaFile.value("fileCategory", 0).toInt();
+  meta.repository   = metaFile.value("repository", "Nexus").toString();
+  meta.userData     = metaFile.value("userData").toMap();
   return meta;
 }
 
@@ -164,18 +164,18 @@ DownloadManager::DownloadInfo* DownloadManager::DownloadInfo::createFromMetaData
     // bug in earlier version
     info->m_FileInfo->name = "";
   }
-  info->m_FileInfo->modName     = meta.modName;
-  info->m_FileInfo->gameName    = meta.gameName;
-  info->m_FileInfo->modID       = meta.modID;
-  info->m_FileInfo->fileID      = meta.fileID;
-  info->m_FileInfo->description = meta.description;
-  info->m_FileInfo->version.parse(meta.version);
-  info->m_FileInfo->newestVersion.parse(meta.newestVersion);
-  info->m_FileInfo->categoryID   = meta.category;
-  info->m_FileInfo->fileCategory = meta.fileCategory;
-  info->m_FileInfo->repository   = meta.repository;
-  info->m_FileInfo->userData     = meta.userData;
-  info->m_Reply                  = nullptr;
+  info->m_FileInfo->modName       = meta.modName;
+  info->m_FileInfo->gameName      = meta.gameName;
+  info->m_FileInfo->modID         = meta.modID;
+  info->m_FileInfo->fileID        = meta.fileID;
+  info->m_FileInfo->description   = meta.description;
+  info->m_FileInfo->version       = meta.version;
+  info->m_FileInfo->newestVersion = meta.newestVersion;
+  info->m_FileInfo->categoryID    = meta.category;
+  info->m_FileInfo->fileCategory  = meta.fileCategory;
+  info->m_FileInfo->repository    = meta.repository;
+  info->m_FileInfo->userData      = meta.userData;
+  info->m_Reply                   = nullptr;
 
   return info;
 }
@@ -503,6 +503,11 @@ void DownloadManager::refreshList()
 
       if (info == nullptr) {
         continue;
+      }
+
+      if (const auto cached = m_MetaCache.find(lc + std::wstring(metaSuffix));
+          cached != m_MetaCache.end()) {
+        info->m_Created = cached->second.created;
       }
 
       m_ActiveDownloads.push_front(info);
@@ -1425,6 +1430,14 @@ QDateTime DownloadManager::getFileTime(int index) const
       info->m_Created = fileInfo.metadataChangeTime();
     if (!info->m_Created.isValid())
       info->m_Created = fileInfo.lastModified();
+
+    // refreshList() recreates the downloads; asking the disk again for each of them
+    // would make every sort after a refresh cost a call per download
+    const std::wstring metaName =
+        MOShared::ToLowerCopy(fileInfo.fileName().toStdWString() + L".meta");
+    if (const auto cached = m_MetaCache.find(metaName); cached != m_MetaCache.end()) {
+      cached->second.created = info->m_Created;
+    }
   }
 
   return info->m_Created;
