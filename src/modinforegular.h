@@ -440,7 +440,18 @@ private:
   static MetaData readMetaData(const QString& metaPath);
   void applyMetaData(const MetaData& meta);
 
+  struct MetaCache;
+  static MetaCache& metaCache();
+
 public:
+  /**
+   * @brief reads the meta.ini of these mods ahead of creating them, which the first
+   *        refresh otherwise does one file at a time on the UI thread
+   * @param modPaths absolute paths of the mods
+   * @param threads number of threads to use
+   */
+  static void prefetchMeta(const QStringList& modPaths, std::size_t threads);
+
   virtual void setHasCustomURL(bool b) override;
   virtual bool hasCustomURL() const override;
   virtual void setCustomURL(QString const&) override;

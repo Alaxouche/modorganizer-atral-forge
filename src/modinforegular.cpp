@@ -7,6 +7,7 @@
 #include "plugincontainer.h"
 #include "report.h"
 #include "settings.h"
+#include "thread_utils.h"
 #include <iplugingame.h>
 
 #include <QApplication>
@@ -288,21 +289,68 @@ void ModInfoRegular::applyMetaData(const MetaData& meta)
   m_MetaInfoChanged = false;
 }
 
-void ModInfoRegular::readMeta()
+// A full refresh recreates every mod, which would otherwise parse every meta.ini on the
+// UI thread. What a meta.ini holds is kept for as long as its write time and size stay
+// the same.
+struct ModInfoRegular::MetaCache
 {
-  // A full refresh recreates every mod, which would otherwise parse every meta.ini on
-  // the UI thread. What a meta.ini holds is kept for as long as its write time and size
-  // stay the same.
-  struct CachedMetaData
+  struct Entry
   {
     FILETIME writeTime;
     DWORD sizeHigh;
     DWORD sizeLow;
     MetaData data;
+
+    bool matches(const WIN32_FILE_ATTRIBUTE_DATA& attributes) const
+    {
+      return sizeHigh == attributes.nFileSizeHigh &&
+             sizeLow == attributes.nFileSizeLow &&
+             CompareFileTime(&writeTime, &attributes.ftLastWriteTime) == 0;
+    }
   };
 
-  static QMutex mutex;
-  static std::unordered_map<QString, CachedMetaData> cache;
+  QMutex mutex;
+  std::unordered_map<QString, Entry> entries;
+};
+
+ModInfoRegular::MetaCache& ModInfoRegular::metaCache()
+{
+  static MetaCache cache;
+  return cache;
+}
+
+void ModInfoRegular::prefetchMeta(const QStringList& modPaths, std::size_t threads)
+{
+  {
+    QMutexLocker lock(&metaCache().mutex);
+    if (!metaCache().entries.empty()) {
+      // only the first refresh has them all to read
+      return;
+    }
+  }
+
+  MOShared::parallelMap(
+      modPaths.begin(), modPaths.end(),
+      [](const QString& modPath) {
+        const QString metaPath = modPath + "/meta.ini";
+
+        WIN32_FILE_ATTRIBUTE_DATA attributes;
+        if (GetFileAttributesExW(metaPath.toStdWString().c_str(), GetFileExInfoStandard,
+                                 &attributes)) {
+          MetaData meta = readMetaData(metaPath);
+
+          QMutexLocker lock(&metaCache().mutex);
+          metaCache().entries.insert_or_assign(
+              metaPath,
+              MetaCache::Entry{attributes.ftLastWriteTime, attributes.nFileSizeHigh,
+                               attributes.nFileSizeLow, std::move(meta)});
+        }
+      },
+      threads);
+}
+
+void ModInfoRegular::readMeta()
+{
   static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
 
   const QString metaPath = m_Path + "/meta.ini";
@@ -314,12 +362,11 @@ void ModInfoRegular::readMeta()
     return;
   }
 
-  QMutexLocker lock(&mutex);
+  MetaCache& cache = metaCache();
+  QMutexLocker lock(&cache.mutex);
 
-  const auto cached = cache.find(metaPath);
-  if (cached != cache.end() && cached->second.sizeHigh == attributes.nFileSizeHigh &&
-      cached->second.sizeLow == attributes.nFileSizeLow &&
-      CompareFileTime(&cached->second.writeTime, &attributes.ftLastWriteTime) == 0) {
+  const auto cached = cache.entries.find(metaPath);
+  if (cached != cache.entries.end() && cached->second.matches(attributes)) {
     if (verify && !(cached->second.data == readMetaData(metaPath))) {
       log::error("meta cache: {} is stale", metaPath);
     }
@@ -329,9 +376,9 @@ void ModInfoRegular::readMeta()
 
   MetaData meta = readMetaData(metaPath);
   applyMetaData(meta);
-  cache.insert_or_assign(
-      metaPath, CachedMetaData{attributes.ftLastWriteTime, attributes.nFileSizeHigh,
-                               attributes.nFileSizeLow, std::move(meta)});
+  cache.entries.insert_or_assign(
+      metaPath, MetaCache::Entry{attributes.ftLastWriteTime, attributes.nFileSizeHigh,
+                                 attributes.nFileSizeLow, std::move(meta)});
 }
 
 void ModInfoRegular::saveMeta()

@@ -244,8 +244,15 @@ void ModInfo::updateFromDisc(const QString& modsDirectory, OrganizerCore& core,
     QDir mods(QDir::fromNativeSeparators(modsDirectory));
     mods.setFilter(QDir::Dirs | QDir::NoDotAndDotDot);
     QDirIterator modIter(mods);
+    QStringList modPaths;
     while (modIter.hasNext()) {
-      createFrom(QDir(modIter.next()), core);
+      modPaths.append(QDir(modIter.next()).absolutePath());
+    }
+
+    ModInfoRegular::prefetchMeta(modPaths, refreshThreadCount);
+
+    for (const QString& modPath : modPaths) {
+      createFrom(QDir(modPath), core);
     }
   }
 

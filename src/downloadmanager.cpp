@@ -29,6 +29,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "organizercore.h"
 #include "selectiondialog.h"
 #include "shared/util.h"
+#include "thread_utils.h"
 #include "utility.h"
 #include <nxmurl.h>
 #include <report.h>
@@ -474,6 +475,43 @@ void DownloadManager::refreshList()
       m_MetaCache.insert_or_assign(lowerName, CachedMetaData{writeTime, size, data});
       return data;
     };
+
+    // the first refresh has every .meta file to read, and most of that time goes to
+    // waiting for the disk
+    struct PendingMeta
+    {
+      const ListedFile* file;
+      DownloadInfo::MetaData data;
+    };
+
+    std::vector<PendingMeta> pendingMeta;
+    for (const ListedFile& file : listedFiles) {
+      if (file.lowerName.ends_with(metaSuffix)) {
+        const auto cached = m_MetaCache.find(file.lowerName);
+        if (cached == m_MetaCache.end() || cached->second.size != file.size ||
+            CompareFileTime(&cached->second.writeTime, &file.writeTime) != 0) {
+          pendingMeta.push_back({&file, {}});
+        }
+      }
+    }
+
+    if (pendingMeta.size() >= 64) {
+      const QString folder = QDir::fromNativeSeparators(m_OutputDirectory) + "/";
+      MOShared::parallelMap(
+          pendingMeta.begin(), pendingMeta.end(),
+          [folder](PendingMeta& pending) {
+            pending.data = DownloadInfo::readMetaData(
+                folder + QString::fromStdWString(pending.file->name));
+          },
+          m_OrganizerCore->settings().refreshThreadCount());
+
+      for (PendingMeta& pending : pendingMeta) {
+        m_MetaCache.insert_or_assign(pending.file->lowerName,
+                                     CachedMetaData{pending.file->writeTime,
+                                                    pending.file->size,
+                                                    std::move(pending.data)});
+      }
+    }
 
     for (const ListedFile& file : listedFiles) {
       const std::wstring& lc = file.lowerName;
