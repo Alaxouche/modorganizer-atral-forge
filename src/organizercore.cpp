@@ -41,8 +41,10 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QMessageBox>
 #include <QNetworkInterface>
 #include <QProcess>
@@ -1263,7 +1265,12 @@ void OrganizerCore::refreshESPList(bool force)
         try {
           m_PluginList.refresh(m_CurrentProfile->name(), *m_DirectoryStructure,
                                m_CurrentProfile->getLockedOrderFileName(), force);
+
+          if (m_InRefreshCallbacks && force) {
+            m_FreshPluginListFiles = pluginListFilesState();
+          }
         } catch (const std::exception& e) {
+          m_FreshPluginListFiles.reset();
           reportError(tr("Failed to refresh list of esps: %1").arg(e.what()));
         }
       },
@@ -1308,10 +1315,33 @@ void OrganizerCore::refreshBSAList()
 void OrganizerCore::refreshLists()
 {
   if ((m_CurrentProfile != nullptr) && m_DirectoryStructure->isPopulated()) {
-    refreshESPList(true);
+    if (m_InRefreshCallbacks && m_FreshPluginListFiles &&
+        *m_FreshPluginListFiles == pluginListFilesState()) {
+      log::debug("plugin list already refreshed against this structure");
+    } else {
+      refreshESPList(true);
+    }
     refreshBSAList();
   }  // no point in refreshing lists if no files have been added to the directory
      // tree
+}
+
+QString OrganizerCore::pluginListFilesState() const
+{
+  // the contents, not the times: bsplugins rewrites lockedorder.txt with the same
+  // contents on each of its refreshes
+  QString state = m_CurrentProfile->name();
+  for (const QString& path :
+       {m_CurrentProfile->getPluginsFileName(), m_CurrentProfile->getLoadOrderFileName(),
+        m_CurrentProfile->getLockedOrderFileName()}) {
+    QFile file(path);
+    const QByteArray hash =
+        file.open(QIODevice::ReadOnly)
+            ? QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha1).toHex()
+            : QByteArray("missing");
+    state += QString("|%1:%2").arg(path, QString::fromLatin1(hash));
+  }
+  return state;
 }
 
 void OrganizerCore::updateModActiveState(int index, bool active)
@@ -1395,6 +1425,14 @@ void OrganizerCore::updateModsInDirectoryStructure(
 {
   std::vector<DirectoryRefresher::EntryInfo> entries;
 
+  // the structure changes in place, so no plugin list refreshed meanwhile is fresh
+  m_FreshPluginListFiles.reset();
+  const bool inRefreshCallbacks = m_InRefreshCallbacks;
+  m_InRefreshCallbacks          = false;
+  ON_BLOCK_EXIT([&]() {
+    m_InRefreshCallbacks = inRefreshCallbacks;
+  });
+
   for (auto idx : modInfo.keys()) {
     entries.push_back({modInfo[idx]->name(),
                        modInfo[idx]->absolutePath(),
@@ -1406,13 +1444,28 @@ void OrganizerCore::updateModsInDirectoryStructure(
   m_DirectoryRefresher->addMultipleModsFilesToStructure(m_DirectoryStructure, entries);
 
   DirectoryRefresher::cleanStructure(m_DirectoryStructure);
-  // need to refresh plugin list now so we can activate esps
-  refreshESPList(true);
-  // activate all esps of the specified mod so the bsas get activated along with
-  // it
-  m_PluginList.blockSignals(true);
-  updateModsActiveState(modInfo.keys(), true);
-  m_PluginList.blockSignals(false);
+
+  // Most mods have neither plugins nor archives; for those, the plugin list has nothing
+  // to activate, and the callers refresh it once the origins are sorted anyway.
+  bool pluginsOrArchives = false;
+  for (auto idx : modInfo.keys()) {
+    const QDir dir(modInfo[idx]->absolutePath());
+    if (!dir.entryList({"*.esp", "*.esm", "*.esl", "*.bsa", "*.ba2"}, QDir::Files)
+             .isEmpty()) {
+      pluginsOrArchives = true;
+      break;
+    }
+  }
+
+  if (pluginsOrArchives) {
+    // need to refresh plugin list now so we can activate esps
+    refreshESPList(true);
+    // activate all esps of the specified mod so the bsas get activated along with
+    // it
+    m_PluginList.blockSignals(true);
+    updateModsActiveState(modInfo.keys(), true);
+    m_PluginList.blockSignals(false);
+  }
   // now we need to refresh the bsa list and save it so there is no confusion
   // about what archives are available and active
   refreshBSAList();
@@ -1595,6 +1648,8 @@ void OrganizerCore::onDirectoryRefreshed()
   m_DirectoryUpdate = false;
 
   log::debug("running post refresh tasks");
+  m_InRefreshCallbacks = true;
+  m_FreshPluginListFiles.reset();
   m_OnNextRefreshCallbacks();
   m_OnNextRefreshCallbacks.disconnect_all_slots();
 
@@ -1602,6 +1657,9 @@ void OrganizerCore::onDirectoryRefreshed()
     log::debug("refreshing lists");
     refreshLists();
   }
+
+  m_InRefreshCallbacks = false;
+  m_FreshPluginListFiles.reset();
 
   emit directoryStructureReady();
 
@@ -1673,6 +1731,14 @@ void OrganizerCore::modPrioritiesChanged(const QModelIndexList& indices)
 
 void OrganizerCore::modStatusChanged(unsigned int index)
 {
+  // the structure changes in place, so no plugin list refreshed meanwhile is fresh
+  m_FreshPluginListFiles.reset();
+  const bool inRefreshCallbacks = m_InRefreshCallbacks;
+  m_InRefreshCallbacks          = false;
+  ON_BLOCK_EXIT([&]() {
+    m_InRefreshCallbacks = inRefreshCallbacks;
+  });
+
   try {
     ModInfo::Ptr modInfo = ModInfo::getByIndex(index);
     if (m_CurrentProfile->modEnabled(index)) {
@@ -1712,6 +1778,14 @@ void OrganizerCore::modStatusChanged(unsigned int index)
 
 void OrganizerCore::modStatusChanged(QList<unsigned int> index)
 {
+  // the structure changes in place, so no plugin list refreshed meanwhile is fresh
+  m_FreshPluginListFiles.reset();
+  const bool inRefreshCallbacks = m_InRefreshCallbacks;
+  m_InRefreshCallbacks          = false;
+  ON_BLOCK_EXIT([&]() {
+    m_InRefreshCallbacks = inRefreshCallbacks;
+  });
+
   try {
     QMap<unsigned int, ModInfo::Ptr> modsToEnable;
     QMap<unsigned int, ModInfo::Ptr> modsToDisable;
@@ -1927,6 +2001,11 @@ void OrganizerCore::savePluginList()
       [this]() {
         m_PluginList.saveTo(m_CurrentProfile->getLockedOrderFileName());
         m_PluginList.saveLoadOrder(*m_DirectoryStructure);
+
+        // the files now hold what the list holds
+        if (m_FreshPluginListFiles) {
+          m_FreshPluginListFiles = pluginListFilesState();
+        }
       },
       RefreshCallbackGroup::CORE, RefreshCallbackMode::RUN_NOW_IF_POSSIBLE);
 }
