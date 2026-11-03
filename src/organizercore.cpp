@@ -26,8 +26,10 @@
 #include "shared/fileentry.h"
 #include "shared/filesorigin.h"
 #include "shared/util.h"
+#include "modinforegular.h"
 #include "spawn.h"
 #include "syncoverwritedialog.h"
+#include "thread_utils.h"
 #include "virtualfiletree.h"
 #include <ipluginmodpage.h>
 #include <questionboxmemory.h>
@@ -153,10 +155,76 @@ OrganizerCore::OrganizerCore(Settings& settings)
           [this](auto const&... args) {
             m_PluginSettingChanged(args...);
           });
+
+  startStartupPrefetch();
+}
+
+// The plugins load next, which takes seconds on the UI thread and needs none of the
+// files read here: the meta.ini of the mods and the .meta files of the downloads go
+// into the caches their first refresh checks, and the plugins are read once so their
+// first header read finds them in the system cache.
+void OrganizerCore::startStartupPrefetch()
+{
+  const QString mods      = m_Settings.paths().mods();
+  const QString downloads = m_Settings.paths().downloads();
+  const QString overwrite = m_Settings.paths().overwrite();
+  const std::size_t threads = m_Settings.refreshThreadCount();
+
+  m_StartupPrefetch = MOShared::startSafeThread([=, this] {
+    TimeThis tt("OrganizerCore startup prefetch");
+
+    QStringList modPaths;
+    QDirIterator modIter(QDir::fromNativeSeparators(mods),
+                         QDir::Dirs | QDir::NoDotAndDotDot);
+    while (modIter.hasNext()) {
+      modPaths.append(QDir(modIter.next()).absolutePath());
+    }
+
+    ModInfoRegular::prefetchMeta(modPaths, threads);
+    m_PrefetchedDownloads = DownloadManager::prefetchMeta(downloads, threads);
+
+    std::vector<std::wstring> plugins;
+    modPaths.append(QDir::fromNativeSeparators(overwrite));
+    for (const QString& modPath : modPaths) {
+      const QDir dir(modPath);
+      for (const QString& name :
+           dir.entryList({"*.esp", "*.esm", "*.esl"}, QDir::Files)) {
+        plugins.push_back(QDir::toNativeSeparators(dir.filePath(name)).toStdWString());
+      }
+    }
+
+    MOShared::parallelMap(
+        plugins.begin(), plugins.end(),
+        [](const std::wstring& path) {
+          HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                 OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+          if (h != INVALID_HANDLE_VALUE) {
+            // the header and the record groups ESP::File looks at come first
+            std::vector<char> buffer(64 * 1024);
+            DWORD read = 0;
+            ReadFile(h, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr);
+            CloseHandle(h);
+          }
+        },
+        threads);
+  });
+}
+
+void OrganizerCore::finishStartupPrefetch()
+{
+  if (m_StartupPrefetch.joinable()) {
+    m_StartupPrefetch.join();
+  }
+
+  m_DownloadManager.adoptPrefetchedMeta(std::move(m_PrefetchedDownloads));
 }
 
 OrganizerCore::~OrganizerCore()
 {
+  if (m_StartupPrefetch.joinable()) {
+    m_StartupPrefetch.join();
+  }
+
   m_RefresherThread.exit();
   m_RefresherThread.wait();
 
@@ -218,6 +286,8 @@ void OrganizerCore::updateExecutablesList()
 
 void OrganizerCore::updateModInfoFromDisc()
 {
+  finishStartupPrefetch();
+
   ModInfo::updateFromDisc(m_Settings.paths().mods(), *this,
                           m_Settings.interface().displayForeign(),
                           m_Settings.refreshThreadCount());
