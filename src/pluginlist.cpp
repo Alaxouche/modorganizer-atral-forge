@@ -280,8 +280,23 @@ void PluginList::refresh(const QString& profileName,
     gamePlugins->readPluginLists(m_Organizer.managedGameOrganizer()->pluginList());
   }
 
-  fixPrimaryPlugins();
-  fixPluginRelationships();
+  {
+    m_QuietMoves = force;
+    ON_BLOCK_EXIT([this]() {
+      m_QuietMoves = false;
+    });
+
+    fixPrimaryPlugins();
+    fixPluginRelationships();
+  }
+
+  if (!m_QuietlyMoved.isEmpty()) {
+    const QStringList first =
+        m_QuietlyMoved.first(std::min<qsizetype>(m_QuietlyMoved.size(), 8));
+    log::info("the order that was read needed {} moves: {}", m_QuietlyMoved.size(),
+              first.join(", "));
+    m_QuietlyMoved.clear();
+  }
 
   testMasters();
 
@@ -1694,26 +1709,49 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
         for (int i = oldPriority + 1; i <= newPriorityTemp; ++i) {
           --m_ESPs.at(m_ESPsByPriority.at(i)).priority;
         }
-        emit dataChanged(index(oldPriority + 1, 0),
-                         index(newPriorityTemp, columnCount()));
+        if (!m_QuietMoves) {
+          emit dataChanged(index(oldPriority + 1, 0),
+                           index(newPriorityTemp, columnCount()));
+        }
       } else {
         for (int i = newPriorityTemp; i < oldPriority; ++i) {
           ++m_ESPs.at(m_ESPsByPriority.at(i)).priority;
         }
-        emit dataChanged(index(newPriorityTemp, 0),
-                         index(oldPriority - 1, columnCount()));
+        if (!m_QuietMoves) {
+          emit dataChanged(index(newPriorityTemp, 0),
+                           index(oldPriority - 1, columnCount()));
+        }
         ++newPriority;
       }
 
       m_ESPs.at(row).priority = newPriorityTemp;
-      emit dataChanged(index(row, 0), index(row, columnCount()));
-      m_PluginMoved(m_ESPs[row].name, oldPriority, newPriorityTemp);
+      if (m_QuietMoves) {
+        m_QuietlyMoved.append(QString("%1 (%2 to %3)")
+                                  .arg(m_ESPs[row].name)
+                                  .arg(oldPriority)
+                                  .arg(newPriorityTemp));
+      } else {
+        emit dataChanged(index(row, 0), index(row, columnCount()));
+        m_PluginMoved(m_ESPs[row].name, oldPriority, newPriorityTemp);
+      }
     }
   } catch (const std::out_of_range&) {
     reportError(tr("failed to restore load order for %1").arg(m_ESPs[row].name));
   }
 
-  updateIndices();
+  if (m_QuietMoves) {
+    // a move does not change the rows, so m_ESPsByName is still right; the plugin
+    // indexes are generated once the order is final
+    m_ESPsByPriority.assign(m_ESPs.size(), 0);
+    for (int i = 0; i < static_cast<int>(m_ESPs.size()); ++i) {
+      if (m_ESPs[i].priority >= 0 &&
+          m_ESPs[i].priority < static_cast<int>(m_ESPs.size())) {
+        m_ESPsByPriority[m_ESPs[i].priority] = i;
+      }
+    }
+  } else {
+    updateIndices();
+  }
 }
 
 void PluginList::changePluginPriority(std::vector<int> rows, int newPriority)

@@ -383,6 +383,13 @@ private:
   // file.
   std::unordered_map<QString, CachedHeader> m_HeaderCache;
 
+  // While a forced refresh corrects the order it read, nothing is told about each
+  // move: the list was rebuilt, so the views and listeners get the result at the end
+  // of the refresh, and a move costs O(plugins) when they are told, more with
+  // bsplugins, which sends each one back through setPriority().
+  bool m_QuietMoves = false;
+  QStringList m_QuietlyMoved;
+
   struct AdditionalInfo
   {
     QStringList messages;
