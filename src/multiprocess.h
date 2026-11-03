@@ -4,6 +4,32 @@
 #include <QLocalServer>
 #include <QObject>
 #include <QSharedMemory>
+#include <QThread>
+
+/**
+ * receives the messages of ephemeral processes on its own thread, so they are not
+ * lost while the UI thread is busy for longer than the time a sender waits
+ **/
+class MOMultiProcessServer : public QObject
+{
+  Q_OBJECT
+
+public:
+  explicit MOMultiProcessServer(const QString& key);
+
+public slots:
+  void listen();
+
+signals:
+  void messageReceived(const QString& message);
+
+private slots:
+  void receiveMessage();
+
+private:
+  QString m_Key;
+  QLocalServer* m_Server;
+};
 
 /**
  * used to ensure only a single process of Mod Organizer is started and to
@@ -18,6 +44,7 @@ public:
   // `allowMultiple`: if another process is running, run this one
   // disconnected from the shared memory
   explicit MOMultiProcess(bool allowMultiple, QObject* parent = 0);
+  ~MOMultiProcess();
 
   /**
    * @return true if this process's job is to forward data to the primary
@@ -46,17 +73,11 @@ signals:
    **/
   void messageSent(const QString& message);
 
-public slots:
-
-private slots:
-
-  void receiveMessage();
-
 private:
   bool m_Ephemeral;
   bool m_OwnsSM;
   QSharedMemory m_SharedMem;
-  QLocalServer m_Server;
+  QThread m_ServerThread;
 };
 
 #endif  // MODORGANIZER_MOMULTIPROCESS_INCLUDED
