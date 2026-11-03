@@ -7,6 +7,7 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QMessageBox>
 #include <QToolButton>
 #include <boost/fusion/algorithm/iteration/for_each.hpp>
@@ -20,6 +21,14 @@ using namespace MOBase;
 using namespace MOShared;
 
 namespace bf = boost::fusion;
+
+// with a few dozen Python plugins, startup takes seconds and nothing says which ones
+static void logSlowPlugin(const char* what, const QString& name, qint64 ms)
+{
+  if (ms >= 100) {
+    log::info("{} plugin '{}' took {} ms", what, name, ms);
+  }
+}
 
 // Welcome to the wonderful world of MO2 plugin management!
 //
@@ -459,7 +468,12 @@ bool PluginContainer::initPlugin(IPlugin* plugin, IPluginProxy* pluginProxy,
     return true;
   }
 
-  if (!plugin->init(proxy)) {
+  QElapsedTimer initTime;
+  initTime.start();
+  const bool initialized = plugin->init(proxy);
+  logSlowPlugin("initializing", plugin->name(), initTime.elapsed());
+
+  if (!initialized) {
     log::warn("plugin failed to initialize");
     return false;
   }
@@ -804,7 +818,10 @@ std::vector<QObject*> PluginContainer::loadProxied(const QString& filepath,
   try {
     // We get a list of matching plugins as proxies can return multiple plugins
     // per file and do not  have a good way of supporting multiple inheritance.
+    QElapsedTimer loadTime;
+    loadTime.start();
     QList<QObject*> matchingPlugins = proxy->load(filepath);
+    logSlowPlugin("loading", QFileInfo(filepath).fileName(), loadTime.elapsed());
 
     // We are going to group plugin by names and "fix" them later:
     std::map<QString, std::vector<IPlugin*>> proxiedByNames;
