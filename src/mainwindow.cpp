@@ -642,19 +642,20 @@ MainWindow::~MainWindow()
 void MainWindow::updateWindowTitle(const APIUserAccount& user)
 {
   //"\xe2\x80\x93" is an "em dash", a longer "-"
+#ifdef MO2_EDITION
+  QString title = QString("%1 \xe2\x80\x93 Mod Organizer %2 %3")
+                      .arg(m_OrganizerCore.managedGame()->displayGameName(),
+                           m_OrganizerCore.getVersion().displayString(3), MO2_EDITION);
+#else
   QString title = QString("%1 \xe2\x80\x93 Mod Organizer v%2")
                       .arg(m_OrganizerCore.managedGame()->displayGameName(),
                            m_OrganizerCore.getVersion().displayString(3));
+#endif
 
   if (!user.name().isEmpty()) {
     const QString premium = (user.type() == APIUserAccountTypes::Premium ? "*" : "");
     title.append(QString(" (%1%2)").arg(user.name(), premium));
   }
-
-#ifdef MO2_PERF_BUILD
-  // tells which build is installed without opening the log
-  title.append(QString(" [perf %1]").arg(GITID));
-#endif
 
   this->setWindowTitle(title);
 }

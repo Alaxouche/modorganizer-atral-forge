@@ -21,11 +21,11 @@ BEGIN
       BEGIN
         VALUE "FileVersion", VER_FILEVERSION_STR
         VALUE "CompanyName", "Mod Organizer 2 Team\0"
-        VALUE "FileDescription",  "Mod Organizer 2 GUI\0"
+        VALUE "FileDescription",  "Mod Organizer 2.5.2 Atral Forge Version\0"
         VALUE "OriginalFilename", "ModOrganizer.exe\0"
         VALUE "InternalName", "ModOrganizer2\0"
         VALUE "LegalCopyright", "Copyright 2011-2016 Sebastian Herbord\r\nCopyright 2016-2024 Mod Organizer 2 contributors\0"
-        VALUE "ProductName",      "Mod Organizer 2\0"
+        VALUE "ProductName",      "Mod Organizer 2 Atral Forge Version\0"
         VALUE "ProductVersion", VER_FILEVERSION_STR
       END
     END

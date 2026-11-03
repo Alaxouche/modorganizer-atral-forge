@@ -84,7 +84,11 @@ AboutDialog::AboutDialog(const QString& version, QWidget* parent)
   ui->nameLabel->setText(
       QString("<span style=\"font-size:12pt; font-weight:600;\">%1 %2</span>")
           .arg(ui->nameLabel->text())
+#ifdef MO2_EDITION
+          .arg(version + " " + MO2_EDITION));
+#else
           .arg(version));
+#endif
 #if defined(HGID)
   ui->revisionLabel->setText(ui->revisionLabel->text() + " " + HGID);
 #elif defined(GITID)
