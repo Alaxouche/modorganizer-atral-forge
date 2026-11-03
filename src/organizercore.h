@@ -589,6 +589,15 @@ private:
   std::atomic<bool> m_DirectoryUpdate;
   bool m_ArchivesInit;
 
+  // After a run, the post refresh callbacks refresh the plugin list against the new
+  // directory structure, and refreshLists() did it again right after. While
+  // onDirectoryRefreshed() runs, this holds what the plugin list files looked like
+  // after the last forced refresh or save, so the second one is skipped when nothing
+  // changed in between.
+  bool m_InRefreshCallbacks = false;
+  std::optional<QString> m_FreshPluginListFiles;
+  QString pluginListFilesState() const;
+
   MOBase::DelayedFileWriter m_PluginListsWriter;
   UsvfsConnector m_USVFS;
 
