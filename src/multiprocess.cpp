@@ -1,5 +1,6 @@
 #include "multiprocess.h"
 #include "utility.h"
+#include <QApplication>
 #include <QLocalSocket>
 #include <log.h>
 #include <report.h>
@@ -31,12 +32,25 @@ MOMultiProcess::MOMultiProcess(bool allowMultiple, QObject* parent)
   }
 
   if (m_OwnsSM) {
-    connect(&m_Server, SIGNAL(newConnection()), this, SLOT(receiveMessage()),
-            Qt::QueuedConnection);
-    // has to be called before listen
-    m_Server.setSocketOptions(QLocalServer::WorldAccessOption);
-    m_Server.listen(s_Key);
+    auto* server = new MOMultiProcessServer(s_Key);
+    server->moveToThread(&m_ServerThread);
+    connect(&m_ServerThread, &QThread::finished, server, &QObject::deleteLater);
+    connect(server, &MOMultiProcessServer::messageReceived, this,
+            &MOMultiProcess::messageSent, Qt::QueuedConnection);
+
+    m_ServerThread.setObjectName("multiprocess server");
+    m_ServerThread.start();
+
+    // listening when the constructor returns, as before
+    QMetaObject::invokeMethod(server, &MOMultiProcessServer::listen,
+                              Qt::BlockingQueuedConnection);
   }
+}
+
+MOMultiProcess::~MOMultiProcess()
+{
+  m_ServerThread.quit();
+  m_ServerThread.wait();
 }
 
 void MOMultiProcess::sendMessage(const QString& message)
@@ -76,12 +90,32 @@ void MOMultiProcess::sendMessage(const QString& message)
   socket.waitForDisconnected();
 }
 
-void MOMultiProcess::receiveMessage()
+MOMultiProcessServer::MOMultiProcessServer(const QString& key)
+    : m_Key(key), m_Server(nullptr)
+{}
+
+void MOMultiProcessServer::listen()
 {
-  QLocalSocket* socket = m_Server.nextPendingConnection();
+  m_Server = new QLocalServer(this);
+  connect(m_Server, &QLocalServer::newConnection, this,
+          &MOMultiProcessServer::receiveMessage);
+
+  // has to be called before listen
+  m_Server->setSocketOptions(QLocalServer::WorldAccessOption);
+  if (!m_Server->listen(m_Key)) {
+    MOBase::log::error("failed to listen for other processes: {}",
+                       m_Server->errorString());
+  }
+}
+
+void MOMultiProcessServer::receiveMessage()
+{
+  QLocalSocket* socket = m_Server->nextPendingConnection();
   if (!socket) {
     return;
   }
+
+  connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
 
   if (!socket->waitForReadyRead(s_Timeout)) {
     // check if there are bytes available; if so, it probably means the data was
@@ -90,16 +124,21 @@ void MOMultiProcess::receiveMessage()
     const auto av = socket->bytesAvailable();
 
     if (av <= 0) {
-      MOBase::log::error("failed to receive data from secondary process: {}",
-                         socket->errorString());
+      const QString error = socket->errorString();
+      MOBase::log::error("failed to receive data from secondary process: {}", error);
 
-      reportError(tr("failed to receive data from secondary process: %1")
-                      .arg(socket->errorString()));
+      // this is not the UI thread
+      QMetaObject::invokeMethod(qApp, [error] {
+        reportError(
+            QObject::tr("failed to receive data from secondary process: %1").arg(error));
+      });
+
+      socket->disconnectFromServer();
       return;
     }
   }
 
   QString message = QString::fromUtf8(socket->readAll().constData());
-  emit messageSent(message);
+  emit messageReceived(message);
   socket->disconnectFromServer();
 }
