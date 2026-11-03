@@ -27,6 +27,8 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QList>
 #include <QString>
 #include <QThread>
+#include <QTimer>
+#include <atomic>
 #include <exception>
 #include <filemapping.h>
 #include <log.h>
@@ -93,6 +95,47 @@ public:
 private:
   LogWorker m_LogWorker;
   QThread m_WorkerThread;
+
+  // Building the VFS walks every mapped folder and takes seconds with thousands of mods.
+  // What it was built from is kept so the next launch can reuse it: the mapping, and
+  // the write time of every folder walked, which changes when an entry is added,
+  // removed or renamed in it. The overwrite mapping and the ones after it also keep
+  // the names in their folders: when they only gained entries, relinking them on top of
+  // the tree gives the same result as a new build, since they come last.
+  struct MappedFolder
+  {
+    std::wstring path;
+    FILETIME writeTime;
+    size_t mapping;
+    std::vector<std::wstring> names;  // tail mappings only, sorted, lower case
+  };
+
+  enum class Reuse
+  {
+    None,
+    All,
+    Tail
+  };
+
+  bool m_HasLastMapping = false;
+  MappingType m_LastMapping;
+  std::vector<MappedFolder> m_LastFolders;
+  size_t m_TailStart = 0;
+
+  // a tree built by another MO2 sharing the instance name cannot be told apart
+  QTimer m_OtherInstanceCheck;
+
+  void forgetLastMapping();
+  Reuse howToReuse(const MappingType& mapping);
+  static std::vector<MappedFolder> walkMapping(const std::wstring& source,
+                                               bool isDirectory, size_t index,
+                                               bool keepNames);
+  void recordFolders(const MappingType& mapping, size_t from);
+
+  // `walked`, if given, is how many mappings have their folders noted
+  void linkMappings(const MappingType& mapping, size_t from, bool showProgress,
+                    const std::atomic<size_t>* walked = nullptr);
+  static std::string dumpTree();
 };
 
 CrashDumpsType crashDumpsType(int type);
