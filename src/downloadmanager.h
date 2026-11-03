@@ -439,6 +439,13 @@ public:
    */
   void refreshList();
 
+  // the .meta files of a download folder, read on another thread before the first
+  // refreshList() needs them
+  class PrefetchedMeta;
+  static std::shared_ptr<PrefetchedMeta> prefetchMeta(const QString& outputDirectory,
+                                                      std::size_t threads);
+  void adoptPrefetchedMeta(std::shared_ptr<PrefetchedMeta> prefetched);
+
 public:  // IDownloadManager interface:
   int startDownloadURLs(const QStringList& urls);
   int startDownloadNexusFile(int modID, int fileID);

@@ -568,6 +568,64 @@ void DownloadManager::refreshList()
   }
 }
 
+class DownloadManager::PrefetchedMeta
+{
+public:
+  std::unordered_map<std::wstring, CachedMetaData> entries;
+};
+
+std::shared_ptr<DownloadManager::PrefetchedMeta>
+DownloadManager::prefetchMeta(const QString& outputDirectory, std::size_t threads)
+{
+  struct Pending
+  {
+    std::wstring name;
+    std::wstring lowerName;
+    FILETIME writeTime;
+    uint64_t size;
+    DownloadInfo::MetaData data;
+  };
+
+  // listed as refreshList() lists it, so the write times and sizes match
+  std::vector<Pending> pending;
+  env::forEachEntry(QDir::toNativeSeparators(outputDirectory).toStdWString(), &pending,
+                    nullptr, nullptr,
+                    [](void* data, std::wstring_view f, FILETIME t, uint64_t size) {
+                      std::wstring lower = MOShared::ToLowerCopy(f);
+                      if (lower.ends_with(L".meta")) {
+                        static_cast<std::vector<Pending>*>(data)->push_back(
+                            {std::wstring(f), std::move(lower), t, size, {}});
+                      }
+                    });
+
+  const QString folder = QDir::fromNativeSeparators(outputDirectory) + "/";
+  MOShared::parallelMap(
+      pending.begin(), pending.end(),
+      [folder](Pending& p) {
+        p.data = DownloadInfo::readMetaData(folder + QString::fromStdWString(p.name));
+      },
+      threads);
+
+  auto prefetched = std::make_shared<PrefetchedMeta>();
+  for (Pending& p : pending) {
+    prefetched->entries.emplace(std::move(p.lowerName),
+                                CachedMetaData{p.writeTime, p.size, std::move(p.data)});
+  }
+  return prefetched;
+}
+
+void DownloadManager::adoptPrefetchedMeta(std::shared_ptr<PrefetchedMeta> prefetched)
+{
+  if (!prefetched) {
+    return;
+  }
+
+  // refreshList() checks each entry against the listing before using it
+  for (auto& [name, cached] : prefetched->entries) {
+    m_MetaCache.try_emplace(name, std::move(cached));
+  }
+}
+
 bool DownloadManager::addDownload(const QStringList& URLs, QString gameName, int modID,
                                   int fileID, const ModRepositoryFileInfo* fileInfo)
 {

@@ -586,6 +586,12 @@ private:
   MOBase::DelayedFileWriter m_PluginListsWriter;
   UsvfsConnector m_USVFS;
 
+  // reads ahead, while the plugins load, what the first refresh reads
+  std::thread m_StartupPrefetch;
+  std::shared_ptr<DownloadManager::PrefetchedMeta> m_PrefetchedDownloads;
+  void startStartupPrefetch();
+  void finishStartupPrefetch();
+
   UILocker m_UILocker;
 };
 
