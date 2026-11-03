@@ -24,16 +24,27 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "shared/util.h"
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QProgressDialog>
 #include <QTemporaryFile>
+#include <algorithm>
 #include <iomanip>
 #include <memory>
 #include <qstandardpaths.h>
+#include <scopeguard.h>
 #include <sstream>
+#include <thread>
 #include <usvfs/usvfs.h>
+
+#include <tlhelp32.h>
 
 static const char SHMID[] = "mod_organizer_instance";
 using namespace MOBase;
+
+namespace
+{
+bool otherInstanceRunning();
+}
 
 std::string to_hex(void* bufferIn, size_t bufferSize)
 {
@@ -177,6 +188,14 @@ UsvfsConnector::UsvfsConnector()
 
   usvfsClearLibraryForceLoads();
 
+  m_OtherInstanceCheck.setInterval(2000);
+  connect(&m_OtherInstanceCheck, &QTimer::timeout, this, [this] {
+    if (otherInstanceRunning()) {
+      log::debug("another Mod Organizer is running, the VFS will be rebuilt");
+      forgetLastMapping();
+    }
+  });
+
   m_LogWorker.moveToThread(&m_WorkerThread);
 
   connect(&m_WorkerThread, SIGNAL(started()), &m_LogWorker, SLOT(process()));
@@ -193,50 +212,372 @@ UsvfsConnector::~UsvfsConnector()
   m_WorkerThread.wait();
 }
 
-void UsvfsConnector::updateMapping(const MappingType& mapping)
+namespace
 {
-  const auto start = std::chrono::high_resolution_clock::now();
 
-  QProgressDialog progress(qApp->activeWindow());
-  progress.setLabelText(tr("Preparing vfs"));
-  progress.setMaximum(static_cast<int>(mapping.size()));
-  progress.show();
+bool sameMapping(const MappingType& a, const MappingType& b)
+{
+  return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                    [](const Mapping& x, const Mapping& y) {
+                      return x.isDirectory == y.isDirectory &&
+                             x.createTarget == y.createTarget &&
+                             x.source.compare(y.source, Qt::CaseInsensitive) == 0 &&
+                             x.destination.compare(y.destination,
+                                                   Qt::CaseInsensitive) == 0;
+                    });
+}
+
+bool sameTime(const FILETIME& a, const FILETIME& b)
+{
+  return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime;
+}
+
+std::wstring lowerCase(const wchar_t* s)
+{
+  std::wstring r(s);
+  CharLowerBuffW(r.data(), static_cast<DWORD>(r.size()));
+  return r;
+}
+
+// the entries of a folder, without . and ..; calls f(name, data) for each
+template <class F>
+bool forEachEntry(const std::wstring& folder, F&& f)
+{
+  WIN32_FIND_DATAW data;
+  HANDLE h = FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &data,
+                              FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+  if (h == INVALID_HANDLE_VALUE) {
+    return GetLastError() == ERROR_FILE_NOT_FOUND;
+  }
+
+  do {
+    if (wcscmp(data.cFileName, L".") != 0 && wcscmp(data.cFileName, L"..") != 0) {
+      f(data);
+    }
+  } while (FindNextFileW(h, &data));
+
+  FindClose(h);
+  return true;
+}
+
+std::vector<std::wstring> sortedNames(const std::wstring& folder)
+{
+  std::vector<std::wstring> names;
+  forEachEntry(folder, [&](const WIN32_FIND_DATAW& data) {
+    names.push_back(lowerCase(data.cFileName));
+  });
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+bool otherInstanceRunning()
+{
+  // for tests on a copy with its own instance name, next to a real MO2
+  static const bool ignore = qEnvironmentVariableIsSet("MO2_VFS_REUSE_IGNORE_OTHERS");
+  if (ignore) {
+    return false;
+  }
+
+  const DWORD self = GetCurrentProcessId();
+  HANDLE snapshot  = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return true;
+  }
+
+  bool found = false;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL more = Process32FirstW(snapshot, &entry); more && !found;
+       more      = Process32NextW(snapshot, &entry)) {
+    found = entry.th32ProcessID != self &&
+            _wcsicmp(entry.szExeFile, L"ModOrganizer.exe") == 0;
+  }
+
+  CloseHandle(snapshot);
+  return found;
+}
+
+}  // namespace
+
+void UsvfsConnector::forgetLastMapping()
+{
+  m_HasLastMapping = false;
+  m_LastMapping.clear();
+  m_LastFolders.clear();
+  m_OtherInstanceCheck.stop();
+}
+
+// The time of a folder is read before its entries are listed, so a change made while
+// it is walked shows up as a change the next time.
+std::vector<UsvfsConnector::MappedFolder>
+UsvfsConnector::walkMapping(const std::wstring& source, bool isDirectory,
+                            size_t index, bool keepNames)
+{
+  std::vector<MappedFolder> folders;
+
+  WIN32_FILE_ATTRIBUTE_DATA attributes;
+  if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &attributes)) {
+    // nothing there yet: something appearing there is a change
+    folders.push_back({source, FILETIME{}, index, {}});
+    return folders;
+  }
+
+  if (!isDirectory) {
+    folders.push_back({source, attributes.ftLastWriteTime, index, {}});
+    return folders;
+  }
+
+  // The time of a folder is asked to the folder itself: the copy the listing of its
+  // parent gives can lag behind on NTFS, and the check reads the folder itself.
+  std::vector<std::wstring> pending{source};
+
+  while (!pending.empty()) {
+    std::wstring folder = std::move(pending.back());
+    pending.pop_back();
+
+    MappedFolder recorded{folder, FILETIME{}, index, {}};
+    if (folder == source) {
+      recorded.writeTime = attributes.ftLastWriteTime;
+    } else if (WIN32_FILE_ATTRIBUTE_DATA a; GetFileAttributesExW(
+                   folder.c_str(), GetFileExInfoStandard, &a)) {
+      recorded.writeTime = a.ftLastWriteTime;
+    }
+
+    forEachEntry(folder, [&](const WIN32_FIND_DATAW& data) {
+      if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        pending.push_back(folder + L"\\" + data.cFileName);
+      }
+      if (keepNames) {
+        recorded.names.push_back(lowerCase(data.cFileName));
+      }
+    });
+    std::sort(recorded.names.begin(), recorded.names.end());
+    folders.push_back(std::move(recorded));
+  }
+
+  return folders;
+}
+
+void UsvfsConnector::recordFolders(const MappingType& mapping, size_t from)
+{
+  std::erase_if(m_LastFolders, [from](const MappedFolder& f) {
+    return f.mapping >= from;
+  });
+
+  for (size_t i = from; i < mapping.size(); ++i) {
+    auto folders =
+        walkMapping(QDir::toNativeSeparators(mapping[i].source).toStdWString(),
+                    mapping[i].isDirectory, i, i >= m_TailStart);
+    std::move(folders.begin(), folders.end(), std::back_inserter(m_LastFolders));
+  }
+}
+
+UsvfsConnector::Reuse UsvfsConnector::howToReuse(const MappingType& mapping)
+{
+  if (!m_HasLastMapping || !sameMapping(mapping, m_LastMapping)) {
+    return Reuse::None;
+  }
+
+  if (otherInstanceRunning()) {
+    log::debug("another Mod Organizer is running, rebuilding the VFS");
+    return Reuse::None;
+  }
+
+  bool changed = false;
+  for (const MappedFolder& folder : m_LastFolders) {
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    const bool exists = GetFileAttributesExW(folder.path.c_str(), GetFileExInfoStandard,
+                                             &attributes);
+    if (exists ? sameTime(attributes.ftLastWriteTime, folder.writeTime)
+               : sameTime(FILETIME{}, folder.writeTime)) {
+      // the same time, or still missing
+      continue;
+    }
+
+    if (folder.mapping < m_TailStart || !exists) {
+      log::debug("{} changed, rebuilding the VFS", QString::fromStdWString(folder.path));
+      return Reuse::None;
+    }
+
+    // a tail folder can only have gained entries
+    const std::vector<std::wstring> now = sortedNames(folder.path);
+    if (!std::includes(now.begin(), now.end(), folder.names.begin(),
+                       folder.names.end())) {
+      log::debug("entries were removed from {}, rebuilding the VFS",
+                 QString::fromStdWString(folder.path));
+      return Reuse::None;
+    }
+
+    changed = true;
+  }
+
+  return changed ? Reuse::Tail : Reuse::All;
+}
+
+void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
+                                  bool showProgress, const std::atomic<size_t>* walked)
+{
+  std::unique_ptr<QProgressDialog> progress;
+  if (showProgress) {
+    progress = std::make_unique<QProgressDialog>(qApp->activeWindow());
+    progress->setLabelText(tr("Preparing vfs"));
+    progress->setMaximum(static_cast<int>(mapping.size() - from));
+    progress->show();
+  }
 
   int value = 0;
-  int files = 0;
-  int dirs  = 0;
+  for (size_t i = from; i < mapping.size(); ++i) {
+    const Mapping& map = mapping[i];
 
-  log::debug("Updating VFS mappings...");
-
-  usvfsClearVirtualMappings();
-
-  for (auto map : mapping) {
-    if (progress.wasCanceled()) {
-      usvfsClearVirtualMappings();
-      throw UsvfsConnectorException("VFS mapping canceled by user");
+    if (progress) {
+      if (progress->wasCanceled()) {
+        usvfsClearVirtualMappings();
+        forgetLastMapping();
+        throw UsvfsConnectorException("VFS mapping canceled by user");
+      }
+      progress->setValue(value);
     }
-    progress.setValue(value++);
-    if (value % 10 == 0) {
+    if (++value % 10 == 0) {
       QCoreApplication::processEvents();
+    }
+
+    // the folders of a mapping are noted before usvfs walks them
+    if (walked != nullptr) {
+      for (size_t done = walked->load(); done <= i; done = walked->load()) {
+        walked->wait(done);
+      }
     }
 
     if (map.isDirectory) {
       usvfsVirtualLinkDirectoryStatic(
           map.source.toStdWString().c_str(), map.destination.toStdWString().c_str(),
           (map.createTarget ? LINKFLAG_CREATETARGET : 0) | LINKFLAG_RECURSIVE);
-      ++dirs;
     } else {
       usvfsVirtualLinkFile(map.source.toStdWString().c_str(),
                            map.destination.toStdWString().c_str(), 0);
-      ++files;
+    }
+  }
+}
+
+std::string UsvfsConnector::dumpTree()
+{
+  // only the check of a reused tree needs it, and the import library has only what the
+  // official exe uses
+  using CreateVFSDump = BOOL(WINAPI*)(LPSTR, size_t*);
+  const auto createDump = reinterpret_cast<CreateVFSDump>(
+      GetProcAddress(GetModuleHandleW(L"usvfs_x64.dll"), "usvfsCreateVFSDump"));
+  if (createDump == nullptr) {
+    return {};
+  }
+
+  size_t size = 0;
+  createDump(nullptr, &size);
+  std::string dump(size + 1, '\0');
+  size = dump.size();
+  createDump(dump.data(), &size);
+  dump.resize(strnlen(dump.data(), dump.size()));
+  return dump;
+}
+
+void UsvfsConnector::updateMapping(const MappingType& mapping)
+{
+  const auto start = std::chrono::high_resolution_clock::now();
+  const auto msSinceStart = [&start] {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::high_resolution_clock::now() - start)
+        .count();
+  };
+
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_VFS_REUSE");
+
+  // the overwrite mapping and everything after it make the tail
+  const QString overwrite =
+      QDir::toNativeSeparators(Settings::instance().paths().overwrite());
+  size_t tailStart = mapping.size();
+  for (size_t i = 0; i < mapping.size(); ++i) {
+    if (mapping[i].source.compare(overwrite, Qt::CaseInsensitive) == 0) {
+      tailStart = i;
+      break;
     }
   }
 
-  const auto end  = std::chrono::high_resolution_clock::now();
-  const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+  const Reuse reuse = (tailStart == m_TailStart) ? howToReuse(mapping) : Reuse::None;
 
-  log::debug("VFS mappings updated, linked {} dirs and {} files in {}ms", dirs, files,
-             time.count());
+  if (reuse != Reuse::None) {
+    if (reuse == Reuse::Tail) {
+      // noted first, as for a full build
+      recordFolders(mapping, m_TailStart);
+      linkMappings(mapping, m_TailStart, false);
+    }
+
+    log::info("VFS reused{} in {} ms",
+              reuse == Reuse::Tail ? ", overwrite relinked" : "", msSinceStart());
+
+    if (!verify) {
+      return;
+    }
+
+    const std::string reused = dumpTree();
+    forgetLastMapping();
+    updateMapping(mapping);
+    if (dumpTree() != reused) {
+      log::error("vfs reuse: the reused tree differs from a new one");
+    } else {
+      log::info("vfs reuse: the reused tree is the same as a new one");
+    }
+    return;
+  }
+
+  log::debug("Updating VFS mappings...");
+
+  forgetLastMapping();
+  m_TailStart = tailStart;
+
+  // The folders are noted on another thread while usvfs links, which takes longer;
+  // linking a mapping waits until its folders are noted, so a change made while usvfs
+  // walks them shows up as a change the next time.
+  std::vector<std::wstring> sources;
+  sources.reserve(mapping.size());
+  for (const Mapping& map : mapping) {
+    sources.push_back(QDir::toNativeSeparators(map.source).toStdWString());
+  }
+
+  std::vector<std::vector<MappedFolder>> walked(mapping.size());
+  std::atomic<size_t> walkedCount = 0;
+  std::atomic<bool> stopWalking   = false;
+
+  std::thread walker([&] {
+    for (size_t i = 0; i < mapping.size() && !stopWalking; ++i) {
+      walked[i] =
+          walkMapping(sources[i], mapping[i].isDirectory, i, i >= tailStart);
+      walkedCount = i + 1;
+      walkedCount.notify_all();
+    }
+  });
+
+  // the thread uses locals: it must be done before leaving, also on a cancel
+  ON_BLOCK_EXIT([&]() {
+    stopWalking = true;
+    if (walker.joinable()) {
+      walker.join();
+    }
+  });
+
+  usvfsClearVirtualMappings();
+  linkMappings(mapping, 0, true, &walkedCount);
+
+  walker.join();
+  for (auto& folders : walked) {
+    std::move(folders.begin(), folders.end(), std::back_inserter(m_LastFolders));
+  }
+
+  m_LastMapping    = mapping;
+  m_HasLastMapping = true;
+
+  m_OtherInstanceCheck.start();
+
+  log::info("VFS built from {} mappings and {} folders in {} ms", mapping.size(),
+            m_LastFolders.size(), msSinceStart());
 }
 
 void UsvfsConnector::updateParams(MOBase::log::Levels logLevel,
@@ -248,6 +589,9 @@ void UsvfsConnector::updateParams(MOBase::log::Levels logLevel,
                                   const QStringList& skipDirectories)
 {
   using namespace std::chrono;
+
+  // skipped suffixes and folders change what a build links
+  forgetLastMapping();
 
   usvfsParameters* p = usvfsCreateParameters();
 
