@@ -18,6 +18,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "aboutdialog.h"
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"
+#endif
 #include "shared/util.h"
 #include "ui_aboutdialog.h"
 #include <utility.h>

@@ -18,6 +18,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "mainwindow.h"
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"
+#endif
 #include "ui_mainwindow.h"
 
 #include "aboutdialog.h"
@@ -647,6 +650,11 @@ void MainWindow::updateWindowTitle(const APIUserAccount& user)
     const QString premium = (user.type() == APIUserAccountTypes::Premium ? "*" : "");
     title.append(QString(" (%1%2)").arg(user.name(), premium));
   }
+
+#ifdef MO2_PERF_BUILD
+  // tells which build is installed without opening the log
+  title.append(QString(" [perf %1]").arg(GITID));
+#endif
 
   this->setWindowTitle(title);
 }

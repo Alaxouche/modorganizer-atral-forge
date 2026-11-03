@@ -18,6 +18,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "moapplication.h"
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"
+#endif
 #include "commandline.h"
 #include "instancemanager.h"
 #include "loglist.h"
