@@ -501,13 +501,10 @@ ModListView::ModCounters ModListView::counters() const
 {
   ModCounters c;
 
-  auto hasFlag = [](std::vector<ModInfo::EFlag> flags, ModInfo::EFlag filter) {
-    return std::find(flags.begin(), flags.end(), filter) != flags.end();
-  };
-
+  // the flags of each mod were asked here and never used; asking them runs the
+  // conflict check of every mod after each refresh
   for (unsigned int index = 0; index < ModInfo::getNumMods(); ++index) {
-    auto info        = ModInfo::getByIndex(index);
-    const auto flags = info->getFlags();
+    auto info = ModInfo::getByIndex(index);
 
     const bool enabled = m_core->currentProfile()->modEnabled(index);
     const bool visible = m_sortProxy->filterMatchesMod(info, enabled);
