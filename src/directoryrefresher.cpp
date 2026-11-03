@@ -327,8 +327,8 @@ struct ModThread
   std::wstring path;
   int prio = -1;
   std::vector<std::wstring> archives;
-  std::set<std::wstring> enabledArchives;
-  DirectoryStats* stats = nullptr;
+  const std::set<std::wstring>* enabledArchives = nullptr;
+  DirectoryStats* stats                         = nullptr;
   env::DirectoryWalker walker;
 
   std::condition_variable cv;
@@ -367,7 +367,7 @@ struct ModThread
         lo.push_back(s.toStdWString());
       }
 
-      ds->addFromAllBSAs(modName, path, prio, archives, enabledArchives, lo, *stats);
+      ds->addFromAllBSAs(modName, path, prio, archives, *enabledArchives, lo, *stats);
     }
 
     if (progress) {
@@ -400,6 +400,13 @@ void DirectoryRefresher::addMultipleModsFilesToStructure(
   log::debug("refresher: using {} threads", m_threadCount);
   g_threads.setMax(m_threadCount);
 
+  // The same for every mod; it was converted into a new set for each one, on the
+  // thread handing the mods out. The threads are all done with it after waitForAll().
+  std::set<std::wstring> enabledArchives;
+  for (auto&& a : m_EnabledArchives) {
+    enabledArchives.insert(a.toStdWString());
+  }
+
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const auto& e  = entries[i];
     const int prio = e.priority + 1;
@@ -431,10 +438,7 @@ void DirectoryRefresher::addMultipleModsFilesToStructure(
           mt.archives.push_back(a.toStdWString());
         }
 
-        mt.enabledArchives.clear();
-        for (auto&& a : m_EnabledArchives) {
-          mt.enabledArchives.insert(a.toStdWString());
-        }
+        mt.enabledArchives = &enabledArchives;
 
         mt.stats = &stats[i];
 
