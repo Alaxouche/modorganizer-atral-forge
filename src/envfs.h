@@ -37,7 +37,15 @@ public:
 
   ~ThreadPool() { stopAndJoin(); }
 
-  void setMax(std::size_t n) { m_threads.resize(n); }
+  void setMax(std::size_t n)
+  {
+    while (m_threads.size() > n) {
+      m_threads.pop_back();
+    }
+    while (m_threads.size() < n) {
+      m_threads.emplace_back(this);
+    }
+  }
 
   void stopAndJoin()
   {
@@ -53,11 +61,15 @@ public:
     }
   }
 
+  // Both used to poll with a 1 ms sleep, which lasts a whole timer tick on Windows,
+  // up to 15.6 ms: with thousands of short jobs, a refresh spent most of its time
+  // asleep. They now wait for a thread to report that it is free.
   void waitForAll()
   {
     for (;;) {
-      bool done = true;
+      const auto freed = m_freed.load();
 
+      bool done = true;
       for (auto& ti : m_threads) {
         if (ti.busy) {
           done = false;
@@ -69,7 +81,7 @@ public:
         break;
       }
 
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      m_freed.wait(freed);
     }
   }
 
@@ -80,6 +92,8 @@ public:
     }
 
     for (;;) {
+      const auto freed = m_freed.load();
+
       for (auto& ti : m_threads) {
         bool expected = false;
 
@@ -89,7 +103,8 @@ public:
         }
       }
 
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      // returns at once if a thread was freed since the load
+      m_freed.wait(freed);
     }
   }
 
@@ -102,8 +117,15 @@ public:
   }
 
 private:
+  void notifyFreed()
+  {
+    m_freed.fetch_add(1);
+    m_freed.notify_all();
+  }
+
   struct ThreadInfo
   {
+    ThreadPool* pool;
     std::thread thread;
     std::atomic<bool> busy;
     T o;
@@ -114,7 +136,7 @@ private:
 
     std::atomic<bool> stop;
 
-    ThreadInfo() : busy(true), ready(false), stop(false)
+    explicit ThreadInfo(ThreadPool* p) : pool(p), busy(true), ready(false), stop(false)
     {
       thread = MOShared::startSafeThread([&] {
         run();
@@ -143,6 +165,7 @@ private:
     void run()
     {
       busy = false;
+      pool->notifyFreed();
 
       while (!stop) {
         std::unique_lock lock(mutex);
@@ -158,10 +181,13 @@ private:
 
         ready = false;
         busy  = false;
+        pool->notifyFreed();
       }
     }
   };
 
+  // counts the times a thread was freed, so a waiter can tell it missed none
+  std::atomic<std::uint64_t> m_freed{0};
   std::list<ThreadInfo> m_threads;
 };
 
