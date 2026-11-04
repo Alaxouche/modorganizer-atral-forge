@@ -435,6 +435,57 @@ public:
 
   void readMeta() override;
 
+private:
+  // what a meta.ini holds, as readMeta() uses it
+  struct MetaData
+  {
+    QString comments;
+    QString notes;
+    std::optional<QString> gameName;
+    int nexusID;
+    MOBase::VersionInfo version;
+    MOBase::VersionInfo newestVersion;
+    MOBase::VersionInfo ignoredVersion;
+    QString installationFile;
+    QString nexusDescription;
+    int nexusFileStatus;
+    int nexusCategory;
+    QString author;
+    QString uploader;
+    QString uploaderUrl;
+    QString repository;
+    bool converted;
+    bool validated;
+    QString customURL;
+    std::optional<bool> hasCustomURL;
+    QDateTime lastNexusQuery;
+    QDateTime lastNexusUpdate;
+    std::optional<QDateTime> nexusLastModified;
+    QColor color;
+    bool tracked;
+    std::optional<MOBase::EndorsedState> endorsed;
+    QString categories;
+    std::vector<std::pair<int, int>> installedFileIDs;
+    std::map<QString, std::map<QString, QVariant>> pluginSettings;
+
+    bool operator==(const MetaData&) const = default;
+  };
+
+  static MetaData readMetaData(const QString& metaPath);
+  void applyMetaData(const MetaData& meta);
+
+  struct MetaCache;
+  static MetaCache& metaCache();
+
+public:
+  /**
+   * @brief reads the meta.ini of these mods ahead of creating them, which the first
+   *        refresh otherwise does one file at a time on the UI thread
+   * @param modPaths absolute paths of the mods
+   * @param threads number of threads to use
+   */
+  static void prefetchMeta(const QStringList& modPaths, std::size_t threads);
+
   virtual void setHasCustomURL(bool b) override;
   virtual bool hasCustomURL() const override;
   virtual void setCustomURL(QString const&) override;
