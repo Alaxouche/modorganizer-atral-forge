@@ -682,6 +682,12 @@ public slots:
   void removeDownload(int index, bool deleteFile);
 
   /**
+   * @brief deletes the specified download from disc without the Recycle Bin
+   * @param index as for removeDownload()
+   **/
+  void removeDownloadPermanently(int index);
+
+  /**
    * @brief restores the specified download to view (which was previously hidden
    * @param index index of the download to restore
    */
@@ -798,7 +804,9 @@ private:
   // DownloadInfo-pointer might get invalidated at any time
   DownloadInfo* findDownload(QObject* reply, int* index = nullptr) const;
 
-  void removeFile(int index, bool deleteFile);
+  void removeFile(int index, bool deleteFile, bool recycle = true);
+
+  void removeDownloads(int index, bool deleteFile, bool recycle);
 
   QString getFileNameFromNetworkReply(QNetworkReply* reply);
 

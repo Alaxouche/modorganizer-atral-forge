@@ -47,6 +47,8 @@ DownloadsTab::DownloadsTab(OrganizerCore& core, Ui::MainWindow* mwui)
           SLOT(openInDownloadsFolder(int)));
   connect(ui.list, SIGNAL(removeDownload(int, bool)), m_core.downloadManager(),
           SLOT(removeDownload(int, bool)));
+  connect(ui.list, SIGNAL(removeDownloadPermanently(int)), m_core.downloadManager(),
+          SLOT(removeDownloadPermanently(int)));
   connect(ui.list, SIGNAL(restoreDownload(int)), m_core.downloadManager(),
           SLOT(restoreDownload(int)));
   // The view reports actions by row; translate to DownloadID at the boundary.

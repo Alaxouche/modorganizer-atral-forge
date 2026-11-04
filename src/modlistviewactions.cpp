@@ -11,6 +11,7 @@
 
 #include "categories.h"
 #include "csvbuilder.h"
+#include "deletechoice.h"
 #include "directoryrefresher.h"
 #include "downloadmanager.h"
 #include "filedialogmemory.h"
@@ -814,17 +815,18 @@ void ModListViewActions::removeMods(const QModelIndexList& indices) const
             ModInfo::getByIndex(idx.data(ModList::IndexRole).toInt())->name());
         ++i;
       }
-      if (QMessageBox::question(
-              m_parent, tr("Confirm"),
-              tr("Remove the following mods?<br><ul>%1</ul>").arg(mods),
-              QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+      const auto recycle = askRecycleOrDelete(
+          m_parent, tr("Confirm"),
+          tr("Remove the following mods?<br><ul>%1</ul>").arg(mods));
+      if (recycle) {
         // use mod names instead of indexes because those become invalid during the
         // removal
         {
           DirWatcherManager::Guard dirWatcherGuard =
               m_core.downloadManager()->dirWatcher().scopedGuard();
           for (QString name : modNames) {
-            m_core.modList()->removeRowForce(ModInfo::getIndex(name), QModelIndex());
+            m_core.modList()->removeRowForce(ModInfo::getIndex(name), QModelIndex(),
+                                           *recycle);
           }
         }
       }

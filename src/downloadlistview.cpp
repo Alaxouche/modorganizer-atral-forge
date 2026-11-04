@@ -18,6 +18,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "downloadlistview.h"
+#include "deletechoice.h"
 #include "downloadlist.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -381,14 +382,15 @@ void DownloadListView::issueDelete(int index)
                      .content(m_Manager->getFilePath(index))
                      .icon(QMessageBox::Question)
                      .button({tr("Move to the Recycle Bin"), QMessageBox::Yes})
+                     .button({tr("Delete permanently"), QMessageBox::Discard})
                      .button({tr("Cancel"), QMessageBox::Cancel})
                      .exec();
 
-  if (r != QMessageBox::Yes) {
-    return;
+  if (r == QMessageBox::Yes) {
+    emit removeDownload(index, true);
+  } else if (r == QMessageBox::Discard) {
+    emit removeDownloadPermanently(index);
   }
-
-  emit removeDownload(index, true);
 }
 
 void DownloadListView::issueRemoveFromView(int index)
@@ -449,34 +451,43 @@ void DownloadListView::issueResume(int index)
 
 void DownloadListView::issueDeleteAll()
 {
-  if (QMessageBox::warning(
-          nullptr, tr("Delete Files?"),
-          tr("This will remove all finished downloads from this list and from "
-             "disk.\n\nAre you absolutely sure you want to proceed?"),
-          QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+  const auto recycle = askRecycleOrDelete(
+      nullptr, tr("Delete Files?"),
+      tr("This will remove all finished downloads from this list and from "
+         "disk.\n\nAre you absolutely sure you want to proceed?"),
+      QMessageBox::Warning);
+  if (recycle && *recycle) {
     emit removeDownload(-1, true);
+  } else if (recycle) {
+    emit removeDownloadPermanently(-1);
   }
 }
 
 void DownloadListView::issueDeleteCompleted()
 {
-  if (QMessageBox::warning(
-          nullptr, tr("Delete Files?"),
-          tr("This will remove all installed downloads from this list and from "
-             "disk.\n\nAre you absolutely sure you want to proceed?"),
-          QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+  const auto recycle = askRecycleOrDelete(
+      nullptr, tr("Delete Files?"),
+      tr("This will remove all installed downloads from this list and from "
+         "disk.\n\nAre you absolutely sure you want to proceed?"),
+      QMessageBox::Warning);
+  if (recycle && *recycle) {
     emit removeDownload(-2, true);
+  } else if (recycle) {
+    emit removeDownloadPermanently(-2);
   }
 }
 
 void DownloadListView::issueDeleteUninstalled()
 {
-  if (QMessageBox::warning(
-          nullptr, tr("Delete Files?"),
-          tr("This will remove all uninstalled downloads from this list and from "
-             "disk.\n\nAre you absolutely sure you want to proceed?"),
-          QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+  const auto recycle = askRecycleOrDelete(
+      nullptr, tr("Delete Files?"),
+      tr("This will remove all uninstalled downloads from this list and from "
+         "disk.\n\nAre you absolutely sure you want to proceed?"),
+      QMessageBox::Warning);
+  if (recycle && *recycle) {
     emit removeDownload(-3, true);
+  } else if (recycle) {
+    emit removeDownloadPermanently(-3);
   }
 }
 

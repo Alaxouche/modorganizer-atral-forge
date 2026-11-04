@@ -3077,6 +3077,10 @@ void MainWindow::toggleUpdateAction()
 
 void MainWindow::updateSortButton()
 {
+  // hidden rather than disabled when the game has nothing to sort with
+  ui->sortButton->setVisible(m_OrganizerCore.managedGame()->sortMechanism() !=
+                             IPluginGame::SortMechanism::NONE);
+
   if (m_OrganizerCore.managedGame()->sortMechanism() !=
       IPluginGame::SortMechanism::NONE) {
     ui->sortButton->setEnabled(true);

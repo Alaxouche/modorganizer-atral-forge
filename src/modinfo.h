@@ -177,7 +177,7 @@ public:  // Static functions:
    *
    * @return true if removal was successful, false otherwise.
    */
-  static bool removeMod(unsigned int index);
+  static bool removeMod(unsigned int index, bool recycle = true);
 
   /**
    * @brief Retrieve the mod index by the mod name.

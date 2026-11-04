@@ -18,6 +18,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "modlist.h"
+#include "deletechoice.h"
 
 #include "messagedialog.h"
 #include "modinforegular.h"
@@ -1170,7 +1171,7 @@ bool ModList::dropMimeData(const QMimeData* mimeData, Qt::DropAction action, int
   return false;
 }
 
-void ModList::removeRowForce(int row, const QModelIndex& parent)
+void ModList::removeRowForce(int row, const QModelIndex& parent, bool recycle)
 {
   if (static_cast<unsigned int>(row) >= ModInfo::getNumMods()) {
     return;
@@ -1186,7 +1187,7 @@ void ModList::removeRowForce(int row, const QModelIndex& parent)
 
   m_Profile->cancelModlistWrite();
   beginRemoveRows(parent, row, row);
-  ModInfo::removeMod(row);
+  ModInfo::removeMod(row, recycle);
   m_Profile->refreshModStatus();  // removes the mod from the status list
   endRemoveRows();
   m_Profile->writeModlist();  // this ensures the modified list gets written back before
@@ -1229,14 +1230,13 @@ bool ModList::removeRows(int row, int count, const QModelIndex& parent)
 
     success = true;
 
-    QMessageBox confirmBox(
-        QMessageBox::Question, tr("Confirm"),
-        tr("Are you sure you want to remove \"%1\"?").arg(getDisplayName(modInfo)),
-        QMessageBox::Yes | QMessageBox::No);
+    const auto recycle = askRecycleOrDelete(
+        nullptr, tr("Confirm"),
+        tr("Are you sure you want to remove \"%1\"?").arg(getDisplayName(modInfo)));
 
-    if (confirmBox.exec() == QMessageBox::Yes) {
+    if (recycle) {
       m_Profile->setModEnabled(row + i, false);
-      removeRowForce(row + i, parent);
+      removeRowForce(row + i, parent, *recycle);
     }
   }
 

@@ -130,7 +130,7 @@ public:
    * @brief remove the specified mod without asking for confirmation
    * @param row the row to remove
    */
-  void removeRowForce(int row, const QModelIndex& parent);
+  void removeRowForce(int row, const QModelIndex& parent, bool recycle = true);
 
   void notifyChange(int rowStart, int rowEnd = -1);
   static QString getColumnName(int column);

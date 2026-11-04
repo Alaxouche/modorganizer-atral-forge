@@ -169,7 +169,7 @@ ModInfo::Ptr ModInfo::getByName(const QString& name)
   return s_Collection[ModInfo::getIndex(name)];
 }
 
-bool ModInfo::removeMod(unsigned int index)
+bool ModInfo::removeMod(unsigned int index, bool recycle)
 {
   QMutexLocker locker(&s_Mutex);
 
@@ -181,7 +181,7 @@ bool ModInfo::removeMod(unsigned int index)
 
   // remove the actual mod (this is the most likely to fail so we do this first)
   if (modInfo->isRegular()) {
-    if (!shellDelete(QStringList(modInfo->absolutePath()), true)) {
+    if (!shellDelete(QStringList(modInfo->absolutePath()), recycle)) {
       reportError(
           tr("remove: failed to delete mod '%1' directory").arg(modInfo->name()));
       return false;
