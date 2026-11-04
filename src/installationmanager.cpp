@@ -660,6 +660,19 @@ InstallationResult InstallationManager::install(const QString& fileName,
     modName.update(doc.toPlainText(), GUESS_FALLBACK);
     modName.update(metaFile.value("modName", "").toString(), GUESS_META);
 
+    // the name the settings ask for, at GUESS_META so that the name of an installed
+    // mod that this download updates (GUESS_PRESET) still wins
+    const QString fileTitle   = doc.toPlainText().trimmed();
+    const QString modPageName = metaFile.value("modName", "").toString().trimmed();
+    const QString wantedName  = Settings::instance().interface().installModName();
+    if (wantedName == "file" && !fileTitle.isEmpty()) {
+      modName.update(fileTitle, GUESS_META);
+    } else if (wantedName == "modfile" && !fileTitle.isEmpty() &&
+               !modPageName.isEmpty() &&
+               fileTitle.compare(modPageName, Qt::CaseInsensitive) != 0) {
+      modName.update(modPageName + " - " + fileTitle, GUESS_META);
+    }
+
     version                    = metaFile.value("version", "").toString();
     newestVersion              = metaFile.value("newestVersion", "").toString();
     category                   = metaFile.value("category", 0).toInt();

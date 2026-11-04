@@ -952,7 +952,7 @@ void DownloadManager::addNXMDownload(const QString& url)
       QVariant::fromValue(test), ""));
 }
 
-void DownloadManager::removeFile(int index, bool deleteFile)
+void DownloadManager::removeFile(int index, bool deleteFile, bool recycle)
 {
   // Avoid triggering refreshes from DirWatcher
   ScopedDisableDirWatcher scopedDirWatcher(this);
@@ -975,13 +975,13 @@ void DownloadManager::removeFile(int index, bool deleteFile)
   }
 
   if (deleteFile) {
-    if (!shellDelete(QStringList(filePath), true)) {
+    if (!shellDelete(QStringList(filePath), recycle)) {
       reportError(tr("failed to delete %1").arg(filePath));
       return;
     }
 
     QFile metaFile(filePath.append(".meta"));
-    if (metaFile.exists() && !shellDelete(QStringList(filePath), true)) {
+    if (metaFile.exists() && !shellDelete(QStringList(filePath), recycle)) {
       reportError(tr("failed to delete meta file for %1").arg(filePath));
     }
   } else {
@@ -1062,6 +1062,16 @@ void DownloadManager::restoreDownload(int index)
 
 void DownloadManager::removeDownload(int index, bool deleteFile)
 {
+  removeDownloads(index, deleteFile, true);
+}
+
+void DownloadManager::removeDownloadPermanently(int index)
+{
+  removeDownloads(index, true, false);
+}
+
+void DownloadManager::removeDownloads(int index, bool deleteFile, bool recycle)
+{
   try {
     // avoid dirWatcher triggering refreshes
     ScopedDisableDirWatcher scopedDirWatcher(this);
@@ -1078,7 +1088,7 @@ void DownloadManager::removeDownload(int index, bool deleteFile)
         DownloadState downloadState = (*iter)->m_State;
         if ((removeAll && (downloadState >= STATE_READY)) ||
             (removeState == downloadState)) {
-          removeFile(index, deleteFile);
+          removeFile(index, deleteFile, recycle);
           delete *iter;
           iter = m_ActiveDownloads.erase(iter);
         } else {
@@ -1093,7 +1103,7 @@ void DownloadManager::removeDownload(int index, bool deleteFile)
         return;
       }
 
-      removeFile(index, deleteFile);
+      removeFile(index, deleteFile, recycle);
       delete m_ActiveDownloads.at(index);
       m_ActiveDownloads.erase(m_ActiveDownloads.begin() + index);
     }

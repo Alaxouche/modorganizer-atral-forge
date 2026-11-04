@@ -687,6 +687,13 @@ public:
   bool doubleClicksOpenPreviews() const;
   void setDoubleClicksOpenPreviews(bool b);
 
+  // name proposed when installing a download that has meta data: "mod" for the
+  // title of the mod page (MO2's default), "file" for the title of the file, "modfile"
+  // for both; the name of an installed mod that the download updates still wins
+  //
+  QString installModName() const;
+  void setInstallModName(const QString& s);
+
   // filter widget options
   //
   MOBase::FilterWidget::Options filterOptions() const;

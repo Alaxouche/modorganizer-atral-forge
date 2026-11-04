@@ -295,6 +295,51 @@
                 </property>
                </widget>
               </item>
+              <item>
+               <widget class="QWidget" name="installModNameWidget" native="true">
+                <layout class="QHBoxLayout" name="installModNameLayout">
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>0</number>
+                 </property>
+                 <item>
+                  <widget class="QLabel" name="installModNameLabel">
+                   <property name="text">
+                    <string>Name proposed when installing</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QComboBox" name="installModNameBox">
+                   <property name="toolTip">
+                    <string>The name proposed for a mod installed from a download that has Nexus information. Updating an installed mod still proposes its name.</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <spacer name="installModNameSpacer">
+                   <property name="orientation">
+                    <enum>Qt::Horizontal</enum>
+                   </property>
+                   <property name="sizeHint" stdset="0">
+                    <size>
+                     <width>0</width>
+                     <height>0</height>
+                    </size>
+                   </property>
+                  </spacer>
+                 </item>
+                </layout>
+               </widget>
+              </item>
              </layout>
             </widget>
            </item>

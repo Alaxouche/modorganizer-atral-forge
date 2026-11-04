@@ -2337,6 +2337,16 @@ void InterfaceSettings::setDoubleClicksOpenPreviews(bool b)
   set(m_Settings, "Settings", "double_click_previews", b);
 }
 
+QString InterfaceSettings::installModName() const
+{
+  return get<QString>(m_Settings, "Settings", "install_mod_name", "mod");
+}
+
+void InterfaceSettings::setInstallModName(const QString& s)
+{
+  set(m_Settings, "Settings", "install_mod_name", s);
+}
+
 FilterWidget::Options InterfaceSettings::filterOptions() const
 {
   FilterWidget::Options o;

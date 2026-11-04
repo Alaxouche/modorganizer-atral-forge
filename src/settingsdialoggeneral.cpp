@@ -38,6 +38,12 @@ GeneralSettingsTab::GeneralSettingsTab(Settings& s, SettingsDialog& d)
   ui->doubleClickPreviews->setChecked(
       settings().interface().doubleClicksOpenPreviews());
 
+  ui->installModNameBox->addItem(QObject::tr("Mod page title"), "mod");
+  ui->installModNameBox->addItem(QObject::tr("File title"), "file");
+  ui->installModNameBox->addItem(QObject::tr("Mod page title - File title"), "modfile");
+  ui->installModNameBox->setCurrentIndex(std::max(
+      0, ui->installModNameBox->findData(settings().interface().installModName())));
+
   QObject::connect(ui->categoriesBtn, &QPushButton::clicked, [&] {
     onEditCategories();
   });
@@ -82,6 +88,8 @@ void GeneralSettingsTab::update()
   settings().interface().setShowMenubarOnAlt(ui->showMenubarOnAlt->isChecked());
   settings().interface().setDoubleClicksOpenPreviews(
       ui->doubleClickPreviews->isChecked());
+  settings().interface().setInstallModName(
+      ui->installModNameBox->currentData().toString());
 }
 
 void GeneralSettingsTab::addLanguages()
