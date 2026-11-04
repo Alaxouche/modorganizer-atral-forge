@@ -18,6 +18,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "mainwindow.h"
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"
+#endif
 #include "ui_mainwindow.h"
 
 #include "aboutdialog.h"
@@ -653,10 +656,18 @@ MainWindow::~MainWindow()
 void MainWindow::updateWindowTitle(const APIUserAccount& user)
 {
   //"\xe2\x80\x93" is an "em dash", a longer "-"
+#ifdef MO2_EDITION
+  QString title =
+      QString("%1 \xe2\x80\x93 Mod Organizer %2 %3")
+          .arg(m_OrganizerCore.managedGame()->displayGameName(),
+               m_OrganizerCore.getVersion().string(Version::FormatCondensed),
+               MO2_EDITION);
+#else
   QString title =
       QString("%1 \xe2\x80\x93 Mod Organizer v%2")
           .arg(m_OrganizerCore.managedGame()->displayGameName(),
                m_OrganizerCore.getVersion().string(Version::FormatCondensed));
+#endif
 
   if (!user.name().isEmpty()) {
     const QString premium = (user.type() == APIUserAccountTypes::Premium ? "*" : "");
