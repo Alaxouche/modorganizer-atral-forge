@@ -42,6 +42,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <modrepositoryfileinfo.h>
 #include <optional>
 #include <set>
+#include <unordered_map>
 using namespace boost::accumulators;
 
 namespace MOBase
@@ -182,6 +183,35 @@ public:
 private:
   struct DownloadInfo
   {
+    /**
+     * @brief what a .meta file holds, as createFromMeta uses it
+     **/
+    struct MetaData
+    {
+      bool removed;
+      bool paused;
+      bool uninstalled;
+      bool installed;
+      QString url;
+      QString gameName;
+      int modID;
+      int fileID;
+      QString name;
+      QString modName;
+      QString description;
+      MOBase::VersionInfo version;
+      MOBase::VersionInfo newestVersion;
+      int category;
+      int fileCategory;
+      QString repository;
+      QVariantMap userData;
+      QString author;
+      QString uploader;
+      QString uploaderUrl;
+
+      bool operator==(const MetaData&) const = default;
+    };
+
     ~DownloadInfo() { delete m_FileInfo; }
     accumulator_set<qint64, stats<tag::rolling_mean>> m_DownloadAcc;
     accumulator_set<qint64, stats<tag::rolling_mean>> m_DownloadTimeAcc;
@@ -239,6 +269,16 @@ private:
     static DownloadInfo* createFromMeta(const QString& filePath, bool showHidden,
                                         const QString outputDirectory,
                                         std::optional<uint64_t> fileSize = {});
+
+    /**
+     * @brief same as createFromMeta, from data read from the .meta file beforehand
+     **/
+    static DownloadInfo* createFromMetaData(const MetaData& meta,
+                                            const QString& filePath, bool showHidden,
+                                            const QString outputDirectory,
+                                            std::optional<uint64_t> fileSize = {});
+
+    static MetaData readMetaData(const QString& metaFileName);
 
     /**
      * @brief rename the file
@@ -527,6 +567,13 @@ public:
    */
   void refreshList();
 
+  // the .meta files of a download folder, read on another thread before the first
+  // refreshList() needs them
+  class PrefetchedMeta;
+  static std::shared_ptr<PrefetchedMeta> prefetchMeta(const QString& outputDirectory,
+                                                      std::size_t threads);
+  void adoptPrefetchedMeta(std::shared_ptr<PrefetchedMeta> prefetched);
+
   /**
    * @brief Query infos for every download in the list
    */
@@ -803,6 +850,20 @@ private:
   // Secondary index into m_ActiveDownloads keyed by m_DownloadID; kept in sync
   // with every m_ActiveDownloads mutation.
   QHash<DownloadID, DownloadInfo*> m_ByID;
+
+  // The .meta files as last read, by lowercase file name. refreshList() recreates every
+  // finished download and skips hidden ones only after reading their .meta file, so
+  // without this it reads the whole download folder each time. An entry is valid while
+  // the listing of the folder shows the same write time and size for the file.
+  struct CachedMetaData
+  {
+    FILETIME writeTime;
+    uint64_t size;
+    DownloadInfo::MetaData data;
+    // when the archive was created, once a sort asked for it
+    QDateTime created;
+  };
+  mutable std::unordered_map<std::wstring, CachedMetaData> m_MetaCache;
 
   QString m_OutputDirectory;
   std::set<int> m_RequestIDs;
