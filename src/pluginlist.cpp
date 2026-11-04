@@ -286,11 +286,14 @@ void PluginList::refresh(const QString& profileName,
         originName           = modInfo->name();
       }
 
+      const QString fullPath = ToQString(current->getFullPath());
+
       m_ESPs.emplace_back(filename, forceLoaded, forceEnabled, forceDisabled,
-                          originName, ToQString(current->getFullPath()), hasIni,
-                          loadedArchives, lightPluginsAreSupported,
-                          mediumPluginsAreSupported, blueprintPluginsAreSupported,
-                          blueprintPrefix);
+                          originName, fullPath, hasIni, loadedArchives,
+                          blueprintPluginsAreSupported, blueprintPrefix,
+                          headerOf(fullPath, current->getFileTime(),
+                                   lightPluginsAreSupported, mediumPluginsAreSupported,
+                                   blueprintPluginsAreSupported));
       m_ESPs.rbegin()->priority = -1;
     } catch (const std::exception& e) {
       reportError(tr("failed to update esp info for file %1 (source id: %2), error: %3")
@@ -322,8 +325,23 @@ void PluginList::refresh(const QString& profileName,
     gamePlugins->readPluginLists(m_Organizer.managedGameOrganizer()->pluginList());
   }
 
-  fixPrimaryPlugins();
-  fixPluginRelationships();
+  {
+    m_QuietMoves = force;
+    ON_BLOCK_EXIT([this]() {
+      m_QuietMoves = false;
+    });
+
+    fixPrimaryPlugins();
+    fixPluginRelationships();
+  }
+
+  if (!m_QuietlyMoved.isEmpty()) {
+    const QStringList first =
+        m_QuietlyMoved.first(std::min<qsizetype>(m_QuietlyMoved.size(), 8));
+    log::info("the order that was read needed {} moves: {}", m_QuietlyMoved.size(),
+              first.join(", "));
+    m_QuietlyMoved.clear();
+  }
 
   testMasters();
 
@@ -392,7 +410,7 @@ void PluginList::fixPluginRelationships()
   int standardCount        = 0;
   int masterCount          = 0;
   int blueprintMasterCount = 0;
-  for (auto plugin : m_ESPs) {
+  for (const auto& plugin : m_ESPs) {
     if (plugin.hasLightExtension || plugin.hasMasterExtension ||
         plugin.isMasterFlagged) {
       if (plugin.isBlueprintFlagged) {
@@ -441,7 +459,7 @@ void PluginList::fixPluginRelationships()
   for (int i = 0; i < m_ESPs.size(); i++) {
     ESPInfo& plugin = m_ESPs[i];
     int newPriority = plugin.priority;
-    for (auto master : plugin.masters) {
+    for (const auto& master : plugin.masters) {
       auto iter = m_ESPsByName.find(master);
       if (iter != m_ESPsByName.end()) {
         if (m_ESPs.at(iter->second).isBlueprintFlagged == plugin.isBlueprintFlagged) {
@@ -1934,8 +1952,10 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
   else if (newPriorityTemp >= static_cast<int>(m_ESPsByPriority.size()))
     newPriorityTemp = static_cast<int>(m_ESPsByPriority.size()) - 1;
 
+  // counted without copying each ESPInfo, which made every move cost a copy of the
+  // whole list
   int blueprintStartPos = 0;
-  for (auto esp : m_ESPs) {
+  for (const auto& esp : m_ESPs) {
     if (!esp.isBlueprintFlagged) {
       blueprintStartPos++;
     }
@@ -1984,7 +2004,7 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
   int oldPriority = m_ESPs.at(row).priority;
   if (newPriorityTemp < oldPriority) {  // moving up
     // don't allow plugins to be moved above their masters
-    for (auto master : m_ESPs[row].masters) {
+    for (const auto& master : m_ESPs[row].masters) {
       auto iter = m_ESPsByName.find(master);
       if (iter != m_ESPsByName.end()) {
         if (m_ESPs[iter->second].isBlueprintFlagged ==
@@ -2000,15 +2020,15 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
     // don't allow masters to be moved below their children
     for (int i = oldPriority + 1; i <= newPriorityTemp; i++) {
       PluginList::ESPInfo* otherInfo = &m_ESPs.at(m_ESPsByPriority[i]);
-      for (auto master : otherInfo->masters) {
-        auto iter = m_ESPsByName.find(master);
+      // the masters are a set with the comparator of m_ESPsByName: the plugin is
+      // looked up instead of compared with each of them
+      const auto master = otherInfo->masters.find(m_ESPs[row].name);
+      if (master != otherInfo->masters.end()) {
+        auto iter = m_ESPsByName.find(*master);
         if (iter != m_ESPsByName.end()) {
           if (m_ESPs[iter->second].isBlueprintFlagged ==
               otherInfo->isBlueprintFlagged) {
-            if (master.compare(m_ESPs[row].name, Qt::CaseInsensitive) == 0) {
-              newPriorityTemp = otherInfo->priority - 1;
-              break;
-            }
+            newPriorityTemp = otherInfo->priority - 1;
           }
         }
       }
@@ -2022,26 +2042,49 @@ void PluginList::setPluginPriority(int row, int& newPriority, bool isForced)
         for (int i = oldPriority + 1; i <= newPriorityTemp; ++i) {
           --m_ESPs.at(m_ESPsByPriority.at(i)).priority;
         }
-        emit dataChanged(index(oldPriority + 1, 0),
-                         index(newPriorityTemp, columnCount()));
+        if (!m_QuietMoves) {
+          emit dataChanged(index(oldPriority + 1, 0),
+                           index(newPriorityTemp, columnCount()));
+        }
       } else {
         for (int i = newPriorityTemp; i < oldPriority; ++i) {
           ++m_ESPs.at(m_ESPsByPriority.at(i)).priority;
         }
-        emit dataChanged(index(newPriorityTemp, 0),
-                         index(oldPriority - 1, columnCount()));
+        if (!m_QuietMoves) {
+          emit dataChanged(index(newPriorityTemp, 0),
+                           index(oldPriority - 1, columnCount()));
+        }
         ++newPriority;
       }
 
       m_ESPs.at(row).priority = newPriorityTemp;
-      emit dataChanged(index(row, 0), index(row, columnCount()));
-      m_PluginMoved(m_ESPs[row].name, oldPriority, newPriorityTemp);
+      if (m_QuietMoves) {
+        m_QuietlyMoved.append(QString("%1 (%2 to %3)")
+                                  .arg(m_ESPs[row].name)
+                                  .arg(oldPriority)
+                                  .arg(newPriorityTemp));
+      } else {
+        emit dataChanged(index(row, 0), index(row, columnCount()));
+        m_PluginMoved(m_ESPs[row].name, oldPriority, newPriorityTemp);
+      }
     }
   } catch (const std::out_of_range&) {
     reportError(tr("failed to restore load order for %1").arg(m_ESPs[row].name));
   }
 
-  updateIndices();
+  if (m_QuietMoves) {
+    // a move does not change the rows, so m_ESPsByName is still right; the plugin
+    // indexes are generated once the order is final
+    m_ESPsByPriority.assign(m_ESPs.size(), 0);
+    for (int i = 0; i < static_cast<int>(m_ESPs.size()); ++i) {
+      if (m_ESPs[i].priority >= 0 &&
+          m_ESPs[i].priority < static_cast<int>(m_ESPs.size())) {
+        m_ESPsByPriority[m_ESPs[i].priority] = i;
+      }
+    }
+  } else {
+    updateIndices();
+  }
 }
 
 void PluginList::changePluginPriority(std::vector<int> rows, int newPriority)
@@ -2127,29 +2170,27 @@ QModelIndex PluginList::parent(const QModelIndex&) const
 PluginList::ESPInfo::ESPInfo(const QString& name, bool forceLoaded, bool forceEnabled,
                              bool forceDisabled, const QString& originName,
                              const QString& fullPath, bool hasIni,
-                             std::set<QString> archives, bool lightSupported,
-                             bool mediumSupported, bool blueprintSupported,
-                             const QString& blueprintPrefix)
+                             std::set<QString> archives, bool blueprintSupported,
+                             const QString& blueprintPrefix,
+                             const std::optional<PluginHeader>& header)
     : name(name), fullPath(fullPath), enabled(forceLoaded), forceLoaded(forceLoaded),
       forceEnabled(forceEnabled), forceDisabled(forceDisabled), priority(0),
       loadOrder(-1), originName(originName), hasIni(hasIni),
       archives(archives.begin(), archives.end()), modSelected(false),
       isMasterOfSelectedPlugin(false)
 {
-  try {
-    ESP::File file(ToWString(fullPath));
+  if (header) {
     auto extension     = name.right(3).toLower();
     hasMasterExtension = (extension == "esm");
     hasLightExtension  = (extension == "esl");
-    isMasterFlagged    = file.isMaster();
-    isLightFlagged     = lightSupported && file.isLight(mediumSupported);
-    isMediumFlagged    = mediumSupported && file.isMedium();
+    isMasterFlagged    = header->isMasterFlagged;
+    isLightFlagged     = header->isLightFlagged;
+    isMediumFlagged    = header->isMediumFlagged;
     isBlueprintFlagged = blueprintSupported &&
                          (isMasterFlagged || hasMasterExtension || hasLightExtension) &&
-                         file.isBlueprint();
+                         header->isBlueprint;
     isBlueprintPrefixed =
         blueprintSupported && name.startsWith(blueprintPrefix, Qt::CaseInsensitive);
-    hasNoRecords = file.isDummy();
 
     if (blueprintSupported) {
       if ((isBlueprintFlagged || isBlueprintPrefixed) && !this->forceEnabled) {
@@ -2157,26 +2198,82 @@ PluginList::ESPInfo::ESPInfo(const QString& name, bool forceLoaded, bool forceEn
       }
     }
 
-    hasNoRecords = file.isDummy();
+    hasNoRecords  = header->hasNoRecords;
+    formVersion   = header->formVersion;
+    headerVersion = header->headerVersion;
+    author        = header->author;
+    description   = header->description;
+    masters       = header->masters;
+  } else {
+    hasMasterExtension  = false;
+    hasLightExtension   = false;
+    isMasterFlagged     = false;
+    isLightFlagged      = false;
+    isMediumFlagged     = false;
+    isBlueprintFlagged  = false;
+    isBlueprintPrefixed = false;
+    hasNoRecords        = false;
+    formVersion         = 0;
+    headerVersion       = 0;
+  }
+}
 
-    formVersion   = file.formVersion();
-    headerVersion = file.headerVersion();
-    author        = QString::fromLatin1(file.author().c_str());
-    description   = QString::fromLatin1(file.description().c_str());
+std::optional<PluginList::PluginHeader>
+PluginList::readHeader(const QString& fullPath, bool lightSupported,
+                       bool mediumSupported, bool blueprintSupported)
+{
+  try {
+    ESP::File file(ToWString(fullPath));
+
+    PluginHeader header;
+    header.isMasterFlagged = file.isMaster();
+    header.isLightFlagged  = lightSupported && file.isLight(mediumSupported);
+    header.isMediumFlagged = mediumSupported && file.isMedium();
+    header.isBlueprint     = blueprintSupported && file.isBlueprint();
+    header.hasNoRecords    = file.isDummy();
+    header.formVersion     = file.formVersion();
+    header.headerVersion   = file.headerVersion();
+    header.author          = QString::fromLatin1(file.author().c_str());
+    header.description     = QString::fromLatin1(file.description().c_str());
 
     for (auto&& m : file.masters()) {
-      masters.insert(QString::fromStdString(m));
+      header.masters.insert(QString::fromStdString(m));
     }
+
+    return header;
   } catch (const std::exception& e) {
     log::error("failed to parse plugin file {}: {}", fullPath, e.what());
-    hasMasterExtension = false;
-    hasLightExtension  = false;
-    isMasterFlagged    = false;
-    isLightFlagged     = false;
-    isMediumFlagged    = false;
-    isBlueprintFlagged = false;
-    hasNoRecords       = false;
+    return std::nullopt;
   }
+}
+
+std::optional<PluginList::PluginHeader>
+PluginList::headerOf(const QString& fullPath, FILETIME fileTime, bool lightSupported,
+                     bool mediumSupported, bool blueprintSupported)
+{
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
+
+  if (const auto cached = m_HeaderCache.find(fullPath);
+      cached != m_HeaderCache.end() &&
+      CompareFileTime(&cached->second.fileTime, &fileTime) == 0) {
+    if (verify && readHeader(fullPath, lightSupported, mediumSupported,
+                             blueprintSupported) != cached->second.header) {
+      log::error("meta cache: {} is stale", fullPath);
+    }
+    return cached->second.header;
+  }
+
+  std::optional<PluginHeader> header =
+      readHeader(fullPath, lightSupported, mediumSupported, blueprintSupported);
+
+  // failures are not kept, so that each refresh still reports them
+  if (header) {
+    m_HeaderCache.insert_or_assign(fullPath, CachedHeader{fileTime, *header});
+  } else {
+    m_HeaderCache.erase(fullPath);
+  }
+
+  return header;
 }
 
 void PluginList::managedGameChanged(const IPluginGame* gamePlugin)

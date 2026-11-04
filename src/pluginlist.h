@@ -45,6 +45,8 @@ class IPluginGame;
 #endif
 
 #include <map>
+#include <optional>
+#include <unordered_map>
 #include <vector>
 
 class OrganizerCore;
@@ -326,13 +328,30 @@ signals:
   void writePluginsList();
 
 private:
+  // what the header of a plugin file holds, as ESPInfo uses it
+  struct PluginHeader
+  {
+    bool isMasterFlagged;
+    bool isLightFlagged;
+    bool isMediumFlagged;
+    bool isBlueprint;
+    bool hasNoRecords;
+    int formVersion;
+    float headerVersion;
+    QString author;
+    QString description;
+    std::set<QString, MOBase::FileNameComparator> masters;
+
+    bool operator==(const PluginHeader&) const = default;
+  };
+
   struct ESPInfo
   {
+    // header is empty when the plugin could not be parsed
     ESPInfo(const QString& name, bool forceLoaded, bool forceEnabled,
             bool forceDisabled, const QString& originName, const QString& fullPath,
-            bool hasIni, std::set<QString> archives, bool lightSupported,
-            bool mediumSupported, bool blueprintSupported,
-            const QString& blueprintPrefix);
+            bool hasIni, std::set<QString> archives, bool blueprintSupported,
+            const QString& blueprintPrefix, const std::optional<PluginHeader>& header);
 
     QString name;
     QString fullPath;
@@ -366,6 +385,35 @@ private:
 
     bool operator<(const ESPInfo& str) const { return (loadOrder < str.loadOrder); }
   };
+
+  static std::optional<PluginHeader> readHeader(const QString& fullPath,
+                                                bool lightSupported,
+                                                bool mediumSupported,
+                                                bool blueprintSupported);
+
+  // the header of a plugin, read from the disk only when the file changed
+  std::optional<PluginHeader> headerOf(const QString& fullPath, FILETIME fileTime,
+                                       bool lightSupported, bool mediumSupported,
+                                       bool blueprintSupported);
+
+  struct CachedHeader
+  {
+    FILETIME fileTime;
+    PluginHeader header;
+  };
+
+  // A forced refresh rebuilds every ESPInfo, which would otherwise open every plugin on
+  // the UI thread; closing them alone takes seconds once the system cache has gone
+  // cold. An entry is valid while the directory structure shows the same time for the
+  // file.
+  std::unordered_map<QString, CachedHeader> m_HeaderCache;
+
+  // While a forced refresh corrects the order it read, nothing is told about each
+  // move: the list was rebuilt, so the views and listeners get the result at the end
+  // of the refresh, and a move costs O(plugins) when they are told, more with
+  // bsplugins, which sends each one back through setPriority().
+  bool m_QuietMoves = false;
+  QStringList m_QuietlyMoved;
 
   struct AdditionalInfo
   {
