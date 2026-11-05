@@ -270,6 +270,22 @@ std::vector<std::wstring> sortedNames(const std::wstring& folder)
   return names;
 }
 
+// usvfsVirtualLinkDirectoryListing, which only the usvfs builds that link a directory
+// from a listing have; MO2_VFS_NO_LISTING links everything from the disk, as before
+using LinkDirectoryListing = BOOL(WINAPI*)(LPCWSTR, LPCWSTR, unsigned int, LPCWSTR);
+
+LinkDirectoryListing linkDirectoryListing()
+{
+  static const LinkDirectoryListing f = [] {
+    if (qEnvironmentVariableIsSet("MO2_VFS_NO_LISTING")) {
+      return LinkDirectoryListing(nullptr);
+    }
+    return reinterpret_cast<LinkDirectoryListing>(GetProcAddress(
+        GetModuleHandleW(L"usvfs_x64.dll"), "usvfsVirtualLinkDirectoryListing"));
+  }();
+  return f;
+}
+
 bool otherInstanceRunning()
 {
   // for tests on a copy with its own instance name, next to a real MO2
@@ -311,9 +327,13 @@ void UsvfsConnector::forgetLastMapping()
 // it is walked shows up as a change the next time.
 std::vector<UsvfsConnector::MappedFolder>
 UsvfsConnector::walkMapping(const std::wstring& source, bool isDirectory,
-                            size_t index, bool keepNames)
+                            size_t index, bool keepNames, std::wstring* listing,
+                            bool* isListed)
 {
   std::vector<MappedFolder> folders;
+  if (isListed != nullptr) {
+    *isListed = false;
+  }
 
   WIN32_FILE_ATTRIBUTE_DATA attributes;
   if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &attributes)) {
@@ -343,16 +363,41 @@ UsvfsConnector::walkMapping(const std::wstring& source, bool isDirectory,
       recorded.writeTime = a.ftLastWriteTime;
     }
 
-    forEachEntry(folder, [&](const WIN32_FIND_DATAW& data) {
-      if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+    // the path of the folder relative to the source, as the listing gives it
+    const std::wstring prefix =
+        listing == nullptr || folder.size() <= source.size()
+            ? std::wstring()
+            : folder.substr(source.size() + 1) + L"\\";
+
+    const bool isRead = forEachEntry(folder, [&](const WIN32_FIND_DATAW& data) {
+      const bool isFolder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+      if (isFolder) {
         pending.push_back(folder + L"\\" + data.cFileName);
       }
       if (keepNames) {
         recorded.names.push_back(lowerCase(data.cFileName));
       }
+      if (listing != nullptr) {
+        listing->append(prefix);
+        listing->append(data.cFileName);
+        if (isFolder) {
+          listing->push_back(L'\\');
+        }
+        listing->push_back(L'\0');
+      }
     });
+    if (!isRead) {
+      // a folder that could not be read, as one too deep for MAX_PATH: usvfs reads the
+      // whole mapping itself
+      listing = nullptr;
+    }
     std::sort(recorded.names.begin(), recorded.names.end());
     folders.push_back(std::move(recorded));
+  }
+
+  if (listing != nullptr && isListed != nullptr) {
+    listing->push_back(L'\0');
+    *isListed = true;
   }
 
   return folders;
@@ -415,7 +460,7 @@ UsvfsConnector::Reuse UsvfsConnector::howToReuse(const MappingType& mapping)
 }
 
 void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
-                                  bool showProgress, const std::atomic<size_t>* walked)
+                                  bool showProgress, WalkResults* walked)
 {
   std::unique_ptr<QProgressDialog> progress;
   if (showProgress) {
@@ -441,17 +486,26 @@ void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
       QCoreApplication::processEvents();
     }
 
-    // the folders of a mapping are noted before usvfs walks them
+    // the folders of a mapping are noted before it is linked
     if (walked != nullptr) {
-      for (size_t done = walked->load(); done <= i; done = walked->load()) {
-        walked->wait(done);
+      for (size_t done = walked->finished.load(); !walked->done[i].load();
+           done        = walked->finished.load()) {
+        walked->finished.wait(done);
       }
     }
 
-    if (map.isDirectory) {
-      usvfsVirtualLinkDirectoryStatic(
-          map.source.toStdWString().c_str(), map.destination.toStdWString().c_str(),
-          (map.createTarget ? LINKFLAG_CREATETARGET : 0) | LINKFLAG_RECURSIVE);
+    const unsigned int flags =
+        (map.createTarget ? LINKFLAG_CREATETARGET : 0) | LINKFLAG_RECURSIVE;
+    if (map.isDirectory && walked != nullptr && walked->isListed[i] &&
+        linkDirectoryListing() != nullptr) {
+      // what the walk read, rather than usvfs reading it all again
+      linkDirectoryListing()(map.source.toStdWString().c_str(),
+                             map.destination.toStdWString().c_str(), flags,
+                             walked->listings[i].c_str());
+      std::wstring().swap(walked->listings[i]);
+    } else if (map.isDirectory) {
+      usvfsVirtualLinkDirectoryStatic(map.source.toStdWString().c_str(),
+                                      map.destination.toStdWString().c_str(), flags);
     } else {
       usvfsVirtualLinkFile(map.source.toStdWString().c_str(),
                            map.destination.toStdWString().c_str(), 0);
@@ -533,9 +587,10 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   forgetLastMapping();
   m_TailStart = tailStart;
 
-  // The folders are noted on another thread while usvfs links, which takes longer;
-  // linking a mapping waits until its folders are noted, so a change made while usvfs
-  // walks them shows up as a change the next time.
+  // The folders are noted on other threads while usvfs links; linking a mapping waits
+  // until its folders are noted, so a change made meanwhile shows up as a change the
+  // next time. The walk also lists what each directory mapping holds, which usvfs then
+  // links from rather than reading the disk again, when its DLL can.
   std::vector<std::wstring> sources;
   sources.reserve(mapping.size());
   for (const Mapping& map : mapping) {
@@ -543,30 +598,48 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   }
 
   std::vector<std::vector<MappedFolder>> walked(mapping.size());
-  std::atomic<size_t> walkedCount = 0;
-  std::atomic<bool> stopWalking   = false;
+  WalkResults results;
+  results.done = std::make_unique<std::atomic<bool>[]>(mapping.size());
+  results.listings.resize(mapping.size());
+  results.isListed.assign(mapping.size(), 0);
+  const bool wantListings = linkDirectoryListing() != nullptr;
 
-  std::thread walker([&] {
-    for (size_t i = 0; i < mapping.size() && !stopWalking; ++i) {
-      walked[i] =
-          walkMapping(sources[i], mapping[i].isDirectory, i, i >= tailStart);
-      walkedCount = i + 1;
-      walkedCount.notify_all();
-    }
-  });
+  std::atomic<size_t> next      = 0;
+  std::atomic<bool> stopWalking = false;
+  const unsigned walkerCount    = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
+  std::vector<std::thread> walkers;
+  for (unsigned w = 0; w < walkerCount; ++w) {
+    walkers.emplace_back([&] {
+      for (size_t i = next++; i < mapping.size() && !stopWalking; i = next++) {
+        bool isListed = false;
+        walked[i]     = walkMapping(sources[i], mapping[i].isDirectory, i,
+                                    i >= tailStart,
+                                    wantListings ? &results.listings[i] : nullptr,
+                                    &isListed);
+        results.isListed[i] = isListed;
+        results.done[i].store(true);
+        ++results.finished;
+        results.finished.notify_all();
+      }
+    });
+  }
 
-  // the thread uses locals: it must be done before leaving, also on a cancel
+  // the threads use locals: they must be done before leaving, also on a cancel
   ON_BLOCK_EXIT([&]() {
     stopWalking = true;
-    if (walker.joinable()) {
-      walker.join();
+    for (std::thread& walker : walkers) {
+      if (walker.joinable()) {
+        walker.join();
+      }
     }
   });
 
   usvfsClearVirtualMappings();
-  linkMappings(mapping, 0, true, &walkedCount);
+  linkMappings(mapping, 0, true, &results);
 
-  walker.join();
+  for (std::thread& walker : walkers) {
+    walker.join();
+  }
   for (auto& folders : walked) {
     std::move(folders.begin(), folders.end(), std::back_inserter(m_LastFolders));
   }
@@ -576,8 +649,24 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
 
   m_OtherInstanceCheck.start();
 
-  log::info("VFS built from {} mappings and {} folders in {} ms", mapping.size(),
-            m_LastFolders.size(), msSinceStart());
+  const auto listed = std::count(results.isListed.begin(), results.isListed.end(), 1);
+  log::info("VFS built from {} mappings ({} from listings) and {} folders in {} ms",
+            mapping.size(), listed, m_LastFolders.size(), msSinceStart());
+
+  // checks only: links everything from the disk again and compares the trees
+  static const bool verifyListing = qEnvironmentVariableIsSet("MO2_VERIFY_VFS_LISTING");
+  if (verifyListing && listed > 0) {
+    const std::string fromListings = dumpTree();
+    usvfsClearVirtualMappings();
+    linkMappings(mapping, 0, false);
+    if (dumpTree() != fromListings) {
+      log::error("vfs listing: the tree built from the listings differs from one "
+                 "built from the disk");
+    } else {
+      log::info("vfs listing: the tree built from the listings is the same as one "
+                "built from the disk");
+    }
+  }
 }
 
 void UsvfsConnector::updateParams(MOBase::log::Levels logLevel,

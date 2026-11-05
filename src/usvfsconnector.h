@@ -29,6 +29,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTimer>
 #include <atomic>
 #include <exception>
+#include <memory>
 #include <uibase/executableinfo.h>
 #include <uibase/filemapping.h>
 #include <uibase/log.h>
@@ -127,14 +128,31 @@ private:
 
   void forgetLastMapping();
   Reuse howToReuse(const MappingType& mapping);
+  // Walks a mapping. With listing, also lists what a directory mapping holds as
+  // usvfsVirtualLinkDirectoryListing takes it, and sets isListed when every folder of it
+  // could be read.
   static std::vector<MappedFolder> walkMapping(const std::wstring& source,
                                                bool isDirectory, size_t index,
-                                               bool keepNames);
+                                               bool keepNames,
+                                               std::wstring* listing = nullptr,
+                                               bool* isListed        = nullptr);
   void recordFolders(const MappingType& mapping, size_t from);
 
-  // `walked`, if given, is how many mappings have their folders noted
+  // What the walk of a build hands to the linking, mapping by mapping.
+  struct WalkResults
+  {
+    std::unique_ptr<std::atomic<bool>[]> done;
+    // bumped and notified as each mapping is done
+    std::atomic<size_t> finished{0};
+    std::vector<std::wstring> listings;
+    // whether listings[i] holds all of mapping i
+    std::vector<char> isListed;
+  };
+
+  // `walked`, if given, waits for each mapping to be walked before linking it, and links
+  // the ones listed from their listing
   void linkMappings(const MappingType& mapping, size_t from, bool showProgress,
-                    const std::atomic<size_t>* walked = nullptr);
+                    WalkResults* walked = nullptr);
   static std::string dumpTree();
 };
 
