@@ -190,8 +190,9 @@ UsvfsConnector::UsvfsConnector()
 
   m_OtherInstanceCheck.setInterval(2000);
   connect(&m_OtherInstanceCheck, &QTimer::timeout, this, [this] {
-    if (otherInstanceRunning()) {
-      log::debug("another Mod Organizer is running, the VFS will be rebuilt");
+    // said once, when it makes the next launch rebuild
+    if (m_HasLastMapping && otherInstanceRunning()) {
+      log::info("another Mod Organizer is running: the next launch rebuilds the VFS");
       forgetLastMapping();
     }
   });
@@ -225,6 +226,26 @@ bool sameMapping(const MappingType& a, const MappingType& b)
                              x.destination.compare(y.destination,
                                                    Qt::CaseInsensitive) == 0;
                     });
+}
+
+// what differs between two mappings, for the log: their sizes and the first entry that
+// is not the same
+QString mappingChange(const MappingType& now, const MappingType& last)
+{
+  QString text = QString("%1 mappings, %2 before").arg(now.size()).arg(last.size());
+  const size_t common = std::min(now.size(), last.size());
+  for (size_t i = 0; i < common; ++i) {
+    const Mapping& a = now[i];
+    const Mapping& b = last[i];
+    if (a.isDirectory != b.isDirectory || a.createTarget != b.createTarget ||
+        a.source.compare(b.source, Qt::CaseInsensitive) != 0 ||
+        a.destination.compare(b.destination, Qt::CaseInsensitive) != 0) {
+      return text + QString("; the first to differ is #%1, %2 -> %3, which was %4 -> %5")
+                        .arg(i)
+                        .arg(a.source, a.destination, b.source, b.destination);
+    }
+  }
+  return text;
 }
 
 bool sameTime(const FILETIME& a, const FILETIME& b)
@@ -419,12 +440,20 @@ void UsvfsConnector::recordFolders(const MappingType& mapping, size_t from)
 
 UsvfsConnector::Reuse UsvfsConnector::howToReuse(const MappingType& mapping)
 {
-  if (!m_HasLastMapping || !sameMapping(mapping, m_LastMapping)) {
+  // the reason of every rebuild is logged at info: a rebuild costs seconds a reuse saves
+  if (!m_HasLastMapping) {
+    log::info("no VFS to reuse (first launch, or another Mod Organizer ran), building it");
+    return Reuse::None;
+  }
+
+  if (!sameMapping(mapping, m_LastMapping)) {
+    log::info("the mapping changed, rebuilding the VFS: {}",
+              mappingChange(mapping, m_LastMapping));
     return Reuse::None;
   }
 
   if (otherInstanceRunning()) {
-    log::debug("another Mod Organizer is running, rebuilding the VFS");
+    log::info("another Mod Organizer is running, rebuilding the VFS");
     return Reuse::None;
   }
 
@@ -440,7 +469,8 @@ UsvfsConnector::Reuse UsvfsConnector::howToReuse(const MappingType& mapping)
     }
 
     if (folder.mapping < m_TailStart || !exists) {
-      log::debug("{} changed, rebuilding the VFS", QString::fromStdWString(folder.path));
+      log::info("{} {}, rebuilding the VFS", QString::fromStdWString(folder.path),
+                exists ? "changed" : "is gone");
       return Reuse::None;
     }
 
@@ -448,8 +478,8 @@ UsvfsConnector::Reuse UsvfsConnector::howToReuse(const MappingType& mapping)
     const std::vector<std::wstring> now = sortedNames(folder.path);
     if (!std::includes(now.begin(), now.end(), folder.names.begin(),
                        folder.names.end())) {
-      log::debug("entries were removed from {}, rebuilding the VFS",
-                 QString::fromStdWString(folder.path));
+      log::info("entries were removed from {}, rebuilding the VFS",
+                QString::fromStdWString(folder.path));
       return Reuse::None;
     }
 
@@ -555,7 +585,13 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
     }
   }
 
-  const Reuse reuse = (tailStart == m_TailStart) ? howToReuse(mapping) : Reuse::None;
+  Reuse reuse = Reuse::None;
+  if (m_HasLastMapping && tailStart != m_TailStart) {
+    log::info("overwrite moved in the mapping (#{} to #{}), rebuilding the VFS", m_TailStart,
+              tailStart);
+  } else {
+    reuse = howToReuse(mapping);
+  }
 
   if (reuse != Reuse::None) {
     if (reuse == Reuse::Tail) {
