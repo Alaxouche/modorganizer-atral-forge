@@ -25,6 +25,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QProgressDialog>
 #include <QTemporaryFile>
 #include <algorithm>
@@ -500,6 +501,17 @@ void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
     progress->show();
   }
 
+  // the window is kept alive every 50 ms rather than every 10 mappings: ten large
+  // mods, or a wait for the walk, held it up to a second
+  QElapsedTimer sinceEvents;
+  sinceEvents.start();
+  const auto keepAlive = [&sinceEvents] {
+    if (sinceEvents.elapsed() >= 50) {
+      QCoreApplication::processEvents();
+      sinceEvents.restart();
+    }
+  };
+
   int value = 0;
   for (size_t i = from; i < mapping.size(); ++i) {
     const Mapping& map = mapping[i];
@@ -512,15 +524,15 @@ void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
       }
       progress->setValue(value);
     }
-    if (++value % 10 == 0) {
-      QCoreApplication::processEvents();
-    }
+    ++value;
+    keepAlive();
 
     // the folders of a mapping are noted before it is linked
     if (walked != nullptr) {
-      for (size_t done = walked->finished.load(); !walked->done[i].load();
-           done        = walked->finished.load()) {
-        walked->finished.wait(done);
+      while (!walked->done[i].load()) {
+        keepAlive();
+        // a short wait, so that the window is not left for long
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     }
 
