@@ -386,6 +386,9 @@ public:
   PluginList* pluginList();
   ModList* modList();
   void refresh(bool saveChanges = true);
+  // refresh() after an installation into the folder of `modName`: the other mods are
+  // not read again from the disk (see ModInfo::updateFromDiscAfterInstall)
+  void refreshAfterInstall(const QString& modName);
 
   boost::signals2::connection onAboutToRun(
       const std::function<bool(const QString&, const QDir&, const QString&)>& func);

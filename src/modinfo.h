@@ -119,6 +119,18 @@ public:  // Static functions:
   static void updateFromDisc(const QString& modDirectory, OrganizerCore& core,
                              bool displayForeign, std::size_t refreshThreadCount);
 
+  /**
+   * @brief Updates the mods after an installation into a mod folder: the mods of the
+   *        folders that are still there and are not `changedMod` are kept as they are,
+   *        the others are read from the disk, as updateFromDisc reads them all.
+   *        Falls back to updateFromDisc when no mod was read yet.
+   *        MO2_VERIFY_INSTALL_REFRESH=1 compares the result with a full read.
+   */
+  static void updateFromDiscAfterInstall(const QString& modDirectory,
+                                         OrganizerCore& core, bool displayForeign,
+                                         std::size_t refreshThreadCount,
+                                         const QString& changedMod);
+
   static void clear()
   {
     s_Collection.clear();

@@ -853,7 +853,7 @@ OrganizerCore::doInstall(const QString& archivePath, GuessedValue<QString> modNa
         },
         Qt::SingleShotConnection);
 
-    refresh();
+    refreshAfterInstall(modName);
 
     const auto modIndex  = ModInfo::getIndex(modName);
     ModInfo::Ptr modInfo = nullptr;
@@ -1314,6 +1314,23 @@ void OrganizerCore::refresh(bool saveChanges)
   }
 
   updateModInfoFromDisc();
+  m_CurrentProfile->refreshModStatus();
+
+  m_ModList.notifyChange(-1);
+
+  refreshDirectoryStructure();
+
+  emit refreshTriggered();
+}
+
+void OrganizerCore::refreshAfterInstall(const QString& modName)
+{
+  m_CurrentProfile->writeModlistNow(true);
+
+  finishStartupPrefetch();
+  ModInfo::updateFromDiscAfterInstall(m_Settings.paths().mods(), *this,
+                                      m_Settings.interface().displayForeign(),
+                                      m_Settings.refreshThreadCount(), modName);
   m_CurrentProfile->refreshModStatus();
 
   m_ModList.notifyChange(-1);

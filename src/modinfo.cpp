@@ -34,6 +34,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "versioninfo.h"
 
 #include "shared/appconfig.h"
+#include <ifiletree.h>
 #include <iplugingame.h>
 #include <log.h>
 #include <report.h>
@@ -284,6 +285,114 @@ void ModInfo::updateFromDisc(const QString& modsDirectory, OrganizerCore& core,
               refreshThreadCount);
 
   updateIndices();
+}
+
+void ModInfo::updateFromDiscAfterInstall(const QString& modsDirectory,
+                                          OrganizerCore& core, bool displayForeign,
+                                          std::size_t refreshThreadCount,
+                                          const QString& changedMod)
+{
+  TimeThis tt("ModInfo::updateFromDiscAfterInstall()");
+
+  QMutexLocker lock(&s_Mutex);
+  if (s_Collection.empty()) {
+    updateFromDisc(modsDirectory, core, displayForeign, refreshThreadCount);
+    return;
+  }
+
+  // the mods of a folder, by folder name; the foreign mods and the overwrite are made
+  // again below, as a full read does
+  std::map<QString, ModInfo::Ptr, MOBase::FileNameComparator> kept;
+  for (const auto& mod : s_Collection) {
+    if (!mod->isForeign() && !mod->isOverwrite()) {
+      kept.emplace(QDir(mod->absolutePath()).dirName(), mod);
+    }
+  }
+
+  s_Collection.clear();
+  s_Overwrite = nullptr;
+
+  std::vector<ModInfo::Ptr> created;
+  {
+    QDir mods(QDir::fromNativeSeparators(modsDirectory));
+    mods.setFilter(QDir::Dirs | QDir::NoDotAndDotDot);
+    QDirIterator modIter(mods);
+    while (modIter.hasNext()) {
+      const QDir dir(modIter.next());
+      const QString name = dir.dirName();
+      const auto old     = kept.find(name);
+      if (old != kept.end() && name.compare(changedMod, Qt::CaseInsensitive) != 0) {
+        s_Collection.push_back(old->second);
+      } else {
+        created.push_back(createFrom(QDir(dir.absolutePath()), core));
+      }
+    }
+  }
+
+  auto& features = core.pluginContainer().gameFeatures();
+  auto unmanaged = features.gameFeature<UnmanagedMods>();
+  auto* game     = core.managedGame();
+  if (unmanaged != nullptr) {
+    for (const QString& modName : unmanaged->mods(!displayForeign)) {
+      ModInfo::EModType modType =
+          game->DLCPlugins().contains(unmanaged->referenceFile(modName).fileName(),
+                                      Qt::CaseInsensitive)
+              ? ModInfo::EModType::MOD_DLC
+              : (game->CCPlugins().contains(
+                     unmanaged->referenceFile(modName).fileName(), Qt::CaseInsensitive)
+                     ? ModInfo::EModType::MOD_CC
+                     : ModInfo::EModType::MOD_DEFAULT);
+
+      created.push_back(createFromPlugin(unmanaged->displayName(modName),
+                                         unmanaged->referenceFile(modName).absoluteFilePath(),
+                                         unmanaged->secondaryFiles(modName), modType,
+                                         core));
+    }
+  }
+
+  s_Overwrite = createFromOverwrite(core);
+  created.push_back(s_Overwrite);
+
+  std::sort(s_Collection.begin(), s_Collection.end(), ModInfo::ByName);
+
+  parallelMap(std::begin(created), std::end(created), &ModInfo::prefetch,
+              refreshThreadCount);
+
+  updateIndices();
+
+  log::debug("after the installation of '{}': {} mods kept, {} read", changedMod,
+             s_Collection.size() - created.size(), created.size());
+
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_INSTALL_REFRESH");
+  if (verify) {
+    QStringList incremental;
+    for (const auto& mod : s_Collection) {
+      incremental.append(mod->internalName() + "|" + mod->absolutePath() + "|" +
+                         mod->version().canonicalString() + "|" +
+                         QString::number(mod->nexusId()));
+    }
+    updateFromDisc(modsDirectory, core, displayForeign, refreshThreadCount);
+    QStringList full;
+    for (const auto& mod : s_Collection) {
+      full.append(mod->internalName() + "|" + mod->absolutePath() + "|" +
+                  mod->version().canonicalString() + "|" +
+                  QString::number(mod->nexusId()));
+    }
+    if (incremental == full) {
+      log::info("install refresh check: {} mods, same as a full read", full.size());
+    } else {
+      log::error("install refresh check: {} mods against {} in a full read",
+                 incremental.size(), full.size());
+      for (qsizetype i = 0; i < std::max(incremental.size(), full.size()); ++i) {
+        const QString a = i < incremental.size() ? incremental[i] : "-";
+        const QString b = i < full.size() ? full[i] : "-";
+        if (a != b) {
+          log::error("  first difference at {}: '{}' / '{}'", i, a, b);
+          break;
+        }
+      }
+    }
+  }
 }
 
 void ModInfo::updateIndices()
