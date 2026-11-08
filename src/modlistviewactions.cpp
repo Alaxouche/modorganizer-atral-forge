@@ -1,6 +1,7 @@
 #include "modlistviewactions.h"
 
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QGroupBox>
 #include <QInputDialog>
 #include <QLabel>
@@ -11,7 +12,6 @@
 
 #include "categories.h"
 #include "csvbuilder.h"
-#include "deletechoice.h"
 #include "directoryrefresher.h"
 #include "downloadmanager.h"
 #include "filedialogmemory.h"
@@ -762,50 +762,38 @@ void ModListViewActions::renameMod(const QModelIndex& index) const
 
 void ModListViewActions::removeMods(const QModelIndexList& indices) const
 {
-  const int max_items = 20;
+  // No confirmation: the mods go to the Recycle Bin, or are deleted permanently when
+  // Shift is held, as in the Windows Explorer. The key state is read now, so Shift
+  // counts whether Delete or the context menu started the removal.
+  const bool recycle =
+      !QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
 
   try {
-    if (indices.size() > 1) {
-      QString mods;
+    if (indices.size() == 1 &&
+        !ModInfo::getByIndex(indices[0].data(ModList::IndexRole).toInt())
+             ->isRegular()) {
+      // the overwrite: ModList::removeRows offers to clear it, as before
+      m_core.modList()->removeRow(indices[0].data(ModList::IndexRole).toInt(),
+                                  QModelIndex());
+    } else {
+      // names rather than indexes, as the indexes change while mods are removed
       QStringList modNames;
-
-      int i = 0;
       for (auto& idx : indices) {
-        QString name = idx.data().toString();
-        if (!ModInfo::getByIndex(idx.data(ModList::IndexRole).toInt())->isRegular()) {
-          continue;
+        ModInfo::Ptr info = ModInfo::getByIndex(idx.data(ModList::IndexRole).toInt());
+        if (info->isRegular()) {
+          modNames.append(info->name());
         }
-
-        // adds an item for the mod name until `i` reaches `max_items`, which
-        // adds one "..." item; subsequent mods are not shown on the list but
-        // are still added to `modNames` below so they can be removed correctly
-
-        if (i < max_items) {
-          mods += "<li>" + name + "</li>";
-        } else if (i == max_items) {
-          mods += "<li>...</li>";
-        }
-
-        modNames.append(
-            ModInfo::getByIndex(idx.data(ModList::IndexRole).toInt())->name());
-        ++i;
       }
-      const auto recycle = askRecycleOrDelete(
-          m_parent, tr("Confirm"),
-          tr("Remove the following mods?<br><ul>%1</ul>").arg(mods));
-      if (recycle) {
-        // use mod names instead of indexes because those become invalid during the
-        // removal
+      if (!modNames.isEmpty()) {
+        log::info("removing {} mod(s), {}", modNames.size(),
+                  recycle ? "to the Recycle Bin" : "permanently");
         DownloadManager::startDisableDirWatcher();
-        for (QString name : modNames) {
+        for (const QString& name : modNames) {
           m_core.modList()->removeRowForce(ModInfo::getIndex(name), QModelIndex(),
-                                           *recycle);
+                                           recycle);
         }
         DownloadManager::endDisableDirWatcher();
       }
-    } else if (!indices.isEmpty()) {
-      m_core.modList()->removeRow(indices[0].data(ModList::IndexRole).toInt(),
-                                  QModelIndex());
     }
     m_view->updateModCount();
     m_pluginView->updatePluginCount();

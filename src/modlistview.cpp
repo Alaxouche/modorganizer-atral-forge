@@ -1518,6 +1518,10 @@ bool ModListView::event(QEvent* event)
         return moveSelection(keyEvent->key());
       }
     } else if (keyEvent->modifiers() == Qt::ShiftModifier) {
+      // shift+delete: delete permanently (removeMods reads Shift)
+      if (keyEvent->key() == Qt::Key_Delete) {
+        return removeSelection();
+      }
       // shift+enter expand
       if ((keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) &&
           selectionModel()->selectedRows().count() == 1) {
