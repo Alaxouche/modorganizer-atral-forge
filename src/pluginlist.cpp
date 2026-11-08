@@ -372,18 +372,27 @@ void PluginList::fixPluginRelationships()
     }
   }
 
-  // Ensure master/child relationships are observed
-  for (int i = 0; i < m_ESPs.size(); i++) {
-    ESPInfo& plugin = m_ESPs[i];
-    int newPriority = plugin.priority;
-    for (const auto& master : plugin.masters) {
-      auto iter = m_ESPsByName.find(master);
-      if (iter != m_ESPsByName.end()) {
-        newPriority = std::max(newPriority, m_ESPs[iter->second].priority);
+  // Ensure master/child relationships are observed. The plugins are not visited in
+  // load order, so a plugin seen before its master moves down ends up above it again:
+  // go over them until nothing moves, which one refresh used to leave to the next.
+  for (int pass = 0; pass < 32; ++pass) {
+    bool moved = false;
+    for (int i = 0; i < m_ESPs.size(); i++) {
+      ESPInfo& plugin = m_ESPs[i];
+      int newPriority = plugin.priority;
+      for (const auto& master : plugin.masters) {
+        auto iter = m_ESPsByName.find(master);
+        if (iter != m_ESPsByName.end()) {
+          newPriority = std::max(newPriority, m_ESPs[iter->second].priority);
+        }
+      }
+      if (newPriority != plugin.priority) {
+        setPluginPriority(i, newPriority);
+        moved = true;
       }
     }
-    if (newPriority != plugin.priority) {
-      setPluginPriority(i, newPriority);
+    if (!moved) {
+      break;
     }
   }
 }
