@@ -1510,8 +1510,6 @@ void OrganizerCore::updateModInDirectoryStructure(unsigned int index,
 void OrganizerCore::updateModsInDirectoryStructure(
     QMap<unsigned int, ModInfo::Ptr> modInfo)
 {
-  std::vector<DirectoryRefresher::EntryInfo> entries;
-
   // the structure changes in place, so no plugin list refreshed meanwhile is fresh
   m_FreshPluginListFiles.reset();
   const bool inRefreshCallbacks = m_InRefreshCallbacks;
@@ -1519,6 +1517,14 @@ void OrganizerCore::updateModsInDirectoryStructure(
   ON_BLOCK_EXIT([&]() {
     m_InRefreshCallbacks = inRefreshCallbacks;
   });
+
+  addModsFilesToStructure(modInfo);
+  activateModsPluginsAndArchives(modInfo);
+}
+
+void OrganizerCore::addModsFilesToStructure(const QMap<unsigned int, ModInfo::Ptr>& modInfo)
+{
+  std::vector<DirectoryRefresher::EntryInfo> entries;
 
   for (auto idx : modInfo.keys()) {
     entries.push_back({modInfo[idx]->name(),
@@ -1531,7 +1537,11 @@ void OrganizerCore::updateModsInDirectoryStructure(
   m_DirectoryRefresher->addMultipleModsFilesToStructure(m_DirectoryStructure, entries);
 
   DirectoryRefresher::cleanStructure(m_DirectoryStructure);
+}
 
+bool OrganizerCore::activateModsPluginsAndArchives(
+    const QMap<unsigned int, ModInfo::Ptr>& modInfo)
+{
   // Most mods have neither plugins nor archives; for those, the plugin list has nothing
   // to activate, and the callers refresh it once the origins are sorted anyway.
   bool pluginsOrArchives = false;
@@ -1552,12 +1562,14 @@ void OrganizerCore::updateModsInDirectoryStructure(
     m_PluginList.blockSignals(true);
     updateModsActiveState(modInfo.keys(), true);
     m_PluginList.blockSignals(false);
-  }
-  // now we need to refresh the bsa list and save it so there is no confusion
-  // about what archives are available and active
-  refreshBSAList();
-  if (m_UserInterface != nullptr) {
-    m_UserInterface->archivesWriter().writeImmediately(false);
+
+    // now we need to refresh the bsa list and save it so there is no confusion
+    // about what archives are available and active; without plugins or archives in
+    // these mods, the list stays the same
+    refreshBSAList();
+    if (m_UserInterface != nullptr) {
+      m_UserInterface->archivesWriter().writeImmediately(false);
+    }
   }
 
   std::vector<QString> archives = enabledArchives();
@@ -1571,6 +1583,8 @@ void OrganizerCore::updateModsInDirectoryStructure(
         m_CurrentProfile->getModPriority(idx), modInfo[idx]->absolutePath(),
         modInfo[idx]->archives());
   }
+
+  return pluginsOrArchives;
 }
 
 void OrganizerCore::loggedInAction(QWidget* parent, std::function<void()> f)
@@ -1816,55 +1830,68 @@ void OrganizerCore::modPrioritiesChanged(const QModelIndexList& indices)
   clearCaches(vindices);
 }
 
+namespace
+{
+
+// whether a mod has, at its root, files the plugin and archive lists are made from:
+// plugins, archives and the .ini read along with a plugin of the same name
+bool affectsPluginLists(const ModInfo::Ptr& modInfo)
+{
+  const QDir dir(modInfo->absolutePath());
+  for (const QString& name : dir.entryList(
+           {"*.esp", "*.esm", "*.esl", "*.bsa", "*.ba2", "*.ini"}, QDir::Files)) {
+    // MO2's own file, never part of the data folder
+    if (name.compare("meta.ini", Qt::CaseInsensitive) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hasPlugins(const ModInfo::Ptr& modInfo)
+{
+  const QDir dir(modInfo->absolutePath());
+  return !dir.entryList({"*.esp", "*.esm", "*.esl"}, QDir::Files).isEmpty();
+}
+
+struct SortedFile
+{
+  OriginID origin;
+  std::wstring archive;
+  int order;
+  std::vector<std::tuple<OriginID, std::wstring, int>> alternatives;
+
+  bool operator==(const SortedFile&) const = default;
+};
+
+std::vector<std::optional<SortedFile>> snapshotOrigins(const FileRegister& files)
+{
+  std::vector<std::optional<SortedFile>> result(files.highestCount());
+  for (FileIndex i = 0; i < result.size(); ++i) {
+    if (const FileEntryPtr file = files.getFile(i)) {
+      SortedFile s{file->getOrigin(), file->getArchive().name(),
+                   file->getArchive().order(), {}};
+      for (const auto& alt : file->getAlternatives()) {
+        s.alternatives.emplace_back(alt.originID(), alt.archive().name(),
+                                    alt.archive().order());
+      }
+      result[i] = std::move(s);
+    }
+  }
+  return result;
+}
+
+}  // namespace
+
 void OrganizerCore::modStatusChanged(unsigned int index)
 {
-  // the structure changes in place, so no plugin list refreshed meanwhile is fresh
-  m_FreshPluginListFiles.reset();
-  const bool inRefreshCallbacks = m_InRefreshCallbacks;
-  m_InRefreshCallbacks          = false;
-  ON_BLOCK_EXIT([&]() {
-    m_InRefreshCallbacks = inRefreshCallbacks;
-  });
-
-  try {
-    ModInfo::Ptr modInfo = ModInfo::getByIndex(index);
-    if (m_CurrentProfile->modEnabled(index)) {
-      updateModInDirectoryStructure(index, modInfo);
-    } else {
-      updateModActiveState(index, false);
-      if (m_DirectoryStructure->originExists(ToWString(modInfo->name()))) {
-        FilesOrigin& origin =
-            m_DirectoryStructure->getOriginByName(ToWString(modInfo->name()));
-        origin.enable(false);
-      }
-      if (m_UserInterface != nullptr) {
-        m_UserInterface->archivesWriter().write();
-      }
-    }
-
-    for (unsigned int i = 0; i < m_CurrentProfile->numMods(); ++i) {
-      ModInfo::Ptr modInfo = ModInfo::getByIndex(i);
-      int priority         = m_CurrentProfile->getModPriority(i);
-      if (m_DirectoryStructure->originExists(ToWString(modInfo->name()))) {
-        // priorities in the directory structure are one higher because data is
-        // 0
-        m_DirectoryStructure->getOriginByName(ToWString(modInfo->name()))
-            .setPriority(priority + 1);
-      }
-    }
-    m_DirectoryStructure->getFileRegister()->sortOrigins();
-
-    refreshLists();
-    clearCaches({index});
-    m_ModList.notifyModStateChanged({index});
-
-  } catch (const std::exception& e) {
-    reportError(tr("failed to update mod list: %1").arg(e.what()));
-  }
+  modStatusChanged(QList<unsigned int>{index});
 }
 
 void OrganizerCore::modStatusChanged(QList<unsigned int> index)
 {
+  TimeThis total("OrganizerCore::modStatusChanged()");
+
   // the structure changes in place, so no plugin list refreshed meanwhile is fresh
   m_FreshPluginListFiles.reset();
   const bool inRefreshCallbacks = m_InRefreshCallbacks;
@@ -1877,23 +1904,60 @@ void OrganizerCore::modStatusChanged(QList<unsigned int> index)
     QMap<unsigned int, ModInfo::Ptr> modsToEnable;
     QMap<unsigned int, ModInfo::Ptr> modsToDisable;
     std::vector<unsigned int> vindices;
+    // a mod with no plugin, archive or plugin .ini at its root leaves the plugin and
+    // archive lists as they are, so they are not rebuilt for it
+    bool listsAffected = false;
     for (auto idx : index) {
+      const ModInfo::Ptr modInfo = ModInfo::getByIndex(idx);
       if (m_CurrentProfile->modEnabled(idx)) {
-        modsToEnable[idx] = ModInfo::getByIndex(idx);
+        modsToEnable[idx] = modInfo;
       } else {
-        modsToDisable[idx] = ModInfo::getByIndex(idx);
+        modsToDisable[idx] = modInfo;
       }
       vindices.push_back(idx);
+      if (!listsAffected && affectsPluginLists(modInfo)) {
+        listsAffected = true;
+      }
     }
+
+    // the files whose origins the toggle changed; only these need sorting again when
+    // no other origin changes priority
+    std::set<std::wstring> toggledOrigins;
+    std::vector<FileEntryPtr> touchedFiles;
+
     if (!modsToEnable.isEmpty()) {
-      updateModsInDirectoryStructure(modsToEnable);
+      // only the loose files for now: the plugin list is refreshed for the enabled
+      // plugins once the origins are sorted, so it is not refreshed twice
+      TimeThis tt("OrganizerCore::modStatusChanged() enable");
+      addModsFilesToStructure(modsToEnable);
+      for (const auto& modInfo : modsToEnable) {
+        const std::wstring name = ToWString(modInfo->name());
+        toggledOrigins.insert(name);
+        if (m_DirectoryStructure->originExists(name)) {
+          const auto files = m_DirectoryStructure->getOriginByName(name).getFiles();
+          touchedFiles.insert(touchedFiles.end(), files.begin(), files.end());
+        }
+      }
     }
     if (!modsToDisable.isEmpty()) {
-      updateModsActiveState(modsToDisable.keys(), false);
+      TimeThis tt("OrganizerCore::modStatusChanged() disable");
+      bool anyPlugins = false;
+      for (const auto& modInfo : modsToDisable) {
+        if (hasPlugins(modInfo)) {
+          anyPlugins = true;
+          break;
+        }
+      }
+      if (anyPlugins) {
+        updateModsActiveState(modsToDisable.keys(), false);
+      }
       for (auto idx : modsToDisable.keys()) {
-        if (m_DirectoryStructure->originExists(ToWString(modsToDisable[idx]->name()))) {
-          FilesOrigin& origin = m_DirectoryStructure->getOriginByName(
-              ToWString(modsToDisable[idx]->name()));
+        const std::wstring name = ToWString(modsToDisable[idx]->name());
+        toggledOrigins.insert(name);
+        if (m_DirectoryStructure->originExists(name)) {
+          FilesOrigin& origin = m_DirectoryStructure->getOriginByName(name);
+          const auto files    = origin.getFiles();
+          touchedFiles.insert(touchedFiles.end(), files.begin(), files.end());
           origin.enable(false);
         }
       }
@@ -1902,19 +1966,153 @@ void OrganizerCore::modStatusChanged(QList<unsigned int> index)
       }
     }
 
-    for (unsigned int i = 0; i < m_CurrentProfile->numMods(); ++i) {
-      ModInfo::Ptr modInfo = ModInfo::getByIndex(i);
-      int priority         = m_CurrentProfile->getModPriority(i);
-      if (m_DirectoryStructure->originExists(ToWString(modInfo->name()))) {
-        // priorities in the directory structure are one higher because data is
-        // 0
-        m_DirectoryStructure->getOriginByName(ToWString(modInfo->name()))
-            .setPriority(priority + 1);
+    bool otherOriginsMoved = false;
+    {
+      TimeThis tt("OrganizerCore::modStatusChanged() priorities");
+      for (unsigned int i = 0; i < m_CurrentProfile->numMods(); ++i) {
+        ModInfo::Ptr modInfo = ModInfo::getByIndex(i);
+        // priorities in the directory structure are one higher because data is 0
+        const int priority     = m_CurrentProfile->getModPriority(i) + 1;
+        const std::wstring name = ToWString(modInfo->name());
+        if (m_DirectoryStructure->originExists(name)) {
+          FilesOrigin& origin = m_DirectoryStructure->getOriginByName(name);
+          if (origin.getPriority() != priority) {
+            if (!otherOriginsMoved && !toggledOrigins.contains(name) &&
+                !origin.getFiles().empty()) {
+              otherOriginsMoved = true;
+            }
+            origin.setPriority(priority);
+          }
+        }
       }
     }
-    m_DirectoryStructure->getFileRegister()->sortOrigins();
 
-    refreshLists();
+    {
+      TimeThis tt("OrganizerCore::modStatusChanged() sortOrigins");
+      auto* const fileRegister = m_DirectoryStructure->getFileRegister().get();
+      if (otherOriginsMoved) {
+        fileRegister->sortOrigins();
+      } else {
+        for (const auto& file : touchedFiles) {
+          if (file && fileRegister->getFile(file->getIndex()) == file) {
+            file->sortOrigins();
+          }
+        }
+      }
+    }
+
+    // the plugins and archives of the enabled mods, now that the origins are sorted
+    bool listsFresh = false;
+    if (!modsToEnable.isEmpty()) {
+      TimeThis tt("OrganizerCore::modStatusChanged() activate");
+      std::set<OriginID> enabledIDs;
+      for (const auto& modInfo : modsToEnable) {
+        const std::wstring name = ToWString(modInfo->name());
+        if (m_DirectoryStructure->originExists(name)) {
+          enabledIDs.insert(m_DirectoryStructure->getOriginByName(name).getID());
+        }
+      }
+
+      const bool activated = activateModsPluginsAndArchives(modsToEnable);
+
+      // files from their archives came in after the sort
+      bool archivesAdded = false;
+      for (const auto& modInfo : modsToEnable) {
+        if (!modInfo->archives().isEmpty()) {
+          archivesAdded = true;
+          break;
+        }
+      }
+      bool archiveFilesAtRoot = false;
+      if (archivesAdded) {
+        auto* const fileRegister = m_DirectoryStructure->getFileRegister().get();
+        for (const auto& modInfo : modsToEnable) {
+          const std::wstring name = ToWString(modInfo->name());
+          if (m_DirectoryStructure->originExists(name)) {
+            for (const auto& file : m_DirectoryStructure->getOriginByName(name).getFiles()) {
+              if (file && fileRegister->getFile(file->getIndex()) == file) {
+                file->sortOrigins();
+              }
+            }
+          }
+        }
+
+        // the lists are made from the files at the root of the data folder only
+        for (const auto& file : m_DirectoryStructure->getFiles()) {
+          if (!file) {
+            continue;
+          }
+          bool archive = false;
+          if (enabledIDs.contains(file->getOrigin(archive)) && archive) {
+            archiveFilesAtRoot = true;
+            break;
+          }
+          for (const auto& alt : file->getAlternatives()) {
+            if (enabledIDs.contains(alt.originID()) && alt.isFromArchive()) {
+              archiveFilesAtRoot = true;
+              break;
+            }
+          }
+          if (archiveFilesAtRoot) {
+            break;
+          }
+        }
+      }
+
+      // refreshed and activated after the disabled origins were removed and the
+      // origins sorted: nothing left for refreshLists() to pick up
+      listsFresh = activated && !archiveFilesAtRoot;
+    }
+
+    static const bool verify = qEnvironmentVariableIntValue("MO2_VERIFY_TOGGLE_SORT") == 1;
+    if (verify && !otherOriginsMoved) {
+      auto* const fileRegister = m_DirectoryStructure->getFileRegister().get();
+      const auto partial       = snapshotOrigins(*fileRegister);
+      fileRegister->sortOrigins();
+      const auto full       = snapshotOrigins(*fileRegister);
+      std::size_t different = 0;
+      for (std::size_t i = 0; i < std::min(partial.size(), full.size()); ++i) {
+        if (partial[i] != full[i]) {
+          ++different;
+        }
+      }
+      log::info("toggle sort check: {} files sorted, {} of {} differ from a full sort, "
+                "lists {}",
+                touchedFiles.size(), different, full.size(),
+                !listsAffected ? "untouched" : (listsFresh ? "refreshed once" : "refreshed"));
+    }
+
+    // what the second refresh would have given
+    const auto listsState = [this] {
+      QStringList state;
+      for (const QString& name : m_PluginList.pluginNames()) {
+        state << QString("%1|%2|%3|%4")
+                     .arg(name)
+                     .arg(m_PluginList.priority(name))
+                     .arg(static_cast<int>(m_PluginList.state(name)))
+                     .arg(m_PluginList.origin(name));
+      }
+      state.sort();
+      state << m_ActiveArchives;
+      return state;
+    };
+    if (verify && (listsFresh || !listsAffected)) {
+      const QStringList once = listsState();
+      refreshLists();
+      const QStringList again = listsState();
+      log::info("toggle lists check: {} entries, same after refreshing again: {}",
+                once.size(), once == again);
+      if (once != again) {
+        const QSet<QString> a(once.begin(), once.end()), b(again.begin(), again.end());
+        log::info("  only after one refresh: {}", QStringList((a - b).values()).join("; "));
+        log::info("  only after two: {}", QStringList((b - a).values()).join("; "));
+      }
+    }
+
+    if (listsAffected && !listsFresh) {
+      TimeThis tt("OrganizerCore::modStatusChanged() refreshLists");
+      refreshLists();
+    }
     clearCaches(vindices);
     m_ModList.notifyModStateChanged(index);
 

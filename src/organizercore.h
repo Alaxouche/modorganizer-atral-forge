@@ -315,6 +315,11 @@ public:
   void updateModInDirectoryStructure(unsigned int index, ModInfo::Ptr modInfo);
   void updateModsInDirectoryStructure(QMap<unsigned int, ModInfo::Ptr> modInfos);
 
+  // the two halves of updateModsInDirectoryStructure(): the loose files of the mods,
+  // then their plugins and archives; returns whether they had any
+  void addModsFilesToStructure(const QMap<unsigned int, ModInfo::Ptr>& modInfos);
+  bool activateModsPluginsAndArchives(const QMap<unsigned int, ModInfo::Ptr>& modInfos);
+
   void doAfterLogin(const std::function<void()>& function)
   {
     m_PostLoginTasks.append(function);
