@@ -42,6 +42,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QEventLoop>
+#include <thread>
 #include <QInputDialog>
 #include <QLibrary>
 #include <QMessageBox>
@@ -147,6 +150,19 @@ bool InstallationManager::extractFiles(QString extractPath, QString title,
       return m_ArchiveHandler->extract(extractPath.toStdWString(), nullptr, nullptr,
                                        errorCallback);
     });
+    // waitForFinished() lets the pool run a task not yet started on the waiting
+    // thread, so the whole extraction ran on the UI thread (11 s held for a large
+    // FOMOD). The window now keeps painting meanwhile; clicks and keys wait, as no
+    // one should act in the middle of an installer.
+    if (!future.isFinished()) {
+      QFutureWatcher<bool> watcher;
+      QEventLoop loop;
+      connect(&watcher, &QFutureWatcher<bool>::finished, &loop, &QEventLoop::quit);
+      watcher.setFuture(future);
+      if (!future.isFinished()) {
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+      }
+    }
     future.waitForFinished();
   } else {
     QProgressDialog* installationProgress = new QProgressDialog(m_ParentWidget);
@@ -373,6 +389,50 @@ QString InstallationManager::generateBackupName(const QString& directoryName) co
   return backupName;
 }
 
+namespace
+{
+// Deletes a mod folder permanently without holding the UI: the folder is renamed out of
+// the mods folder at once, into a "mo2-deleting" folder next to it on the same volume,
+// then deleted on another thread. A shell delete of a large mod took seconds on the UI
+// thread. Folders left there by an MO2 that exited meanwhile are deleted with the
+// next one. Returns false when the rename fails; the caller then deletes as before.
+bool deleteFolderInBackground(const QString& folder)
+{
+  const QDir modsParent = QFileInfo(QFileInfo(folder).absolutePath()).dir();
+  const QString trash   = modsParent.absoluteFilePath("mo2-deleting");
+  if (!QDir().mkpath(trash)) {
+    return false;
+  }
+  const QString target =
+      trash + "/" +
+      QString("%1-%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(QFileInfo(folder).fileName());
+  if (!MoveFileExW(QDir::toNativeSeparators(folder).toStdWString().c_str(),
+                   QDir::toNativeSeparators(target).toStdWString().c_str(), 0)) {
+    log::warn("could not move '{}' out of the mods folder ({}), deleting it in place",
+              folder, GetLastError());
+    return false;
+  }
+  log::debug("deleting the replaced '{}' in the background", folder);
+
+  std::thread([trash]() {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QStringList pending;
+    for (const QFileInfo& entry :
+         QDir(trash).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+      pending.append(entry.absoluteFilePath());
+    }
+    if (!pending.isEmpty() && !shellDelete(pending, false, nullptr)) {
+      log::warn("could not delete everything in '{}' ({})", trash, GetLastError());
+    }
+    QDir().rmdir(trash);
+    if (SUCCEEDED(com)) {
+      CoUninitialize();
+    }
+  }).detach();
+  return true;
+}
+}  // namespace
+
 InstallationResult InstallationManager::testOverwrite(GuessedValue<QString>& modName)
 {
   QString targetDirectory =
@@ -432,7 +492,9 @@ InstallationResult InstallationManager::testOverwrite(GuessedValue<QString>& mod
         }
 
         // remove the directory with all content, then recreate it empty
-        shellDelete(QStringList(targetDirectory));
+        if (!deleteFolderInBackground(targetDirectory)) {
+          shellDelete(QStringList(targetDirectory));
+        }
         if (!QDir().mkdir(targetDirectory)) {
           // windows may keep the directory around for a moment, preventing its
           // re-creation. Not sure if this still happens with shellDelete
