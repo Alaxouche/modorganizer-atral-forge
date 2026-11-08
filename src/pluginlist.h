@@ -21,6 +21,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #define PLUGINLIST_H
 
 #include "loot.h"
+#include "pluginnameindex.h"
 #include "profile.h"
 #include <ifiletree.h>
 #include <ipluginlist.h>
@@ -430,7 +431,7 @@ private:
   std::vector<ESPInfo> m_ESPs;
   mutable std::map<QString, QByteArray> m_LastSaveHash;
 
-  std::map<QString, int, MOBase::FileNameComparator> m_ESPsByName;
+  PluginNameIndex<int> m_ESPsByName;
   std::vector<int> m_ESPsByPriority;
 
   std::map<QString, int, MOBase::FileNameComparator> m_LockedOrder;
