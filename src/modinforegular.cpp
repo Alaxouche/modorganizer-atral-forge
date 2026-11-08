@@ -381,6 +381,16 @@ void ModInfoRegular::readMeta()
                                  attributes.nFileSizeLow, std::move(meta)});
 }
 
+// Leaves the write of meta.ini to MainWindow's timer, which saves the changed mods on
+// another thread every 5 s, or to the destructor. These setters run in bursts: a plugin
+// setting several settings at the end of an installation, an update check over many
+// mods; each write syncs the file to the disk (QSaveFile), about 10 to 30 ms here, all
+// on the UI thread.
+void ModInfoRegular::saveMetaSoon()
+{
+  m_MetaInfoChanged = true;
+}
+
 void ModInfoRegular::saveMeta()
 {
   // only write meta data if the mod directory exists
@@ -499,7 +509,7 @@ void ModInfoRegular::nxmDescriptionAvailable(QString, int, QVariant,
   m_NexusLastModified =
       QDateTime::fromSecsSinceEpoch(result["updated_timestamp"].toInt(), Qt::UTC);
   m_MetaInfoChanged = true;
-  saveMeta();
+  saveMetaSoon();
   disconnect(sender(), SIGNAL(descriptionAvailable(QString, int, QVariant, QVariant)));
   emit modDetailsUpdated(true);
 }
@@ -898,7 +908,7 @@ void ModInfoRegular::setNexusFileStatus(int status)
 {
   m_NexusFileStatus = status;
   m_MetaInfoChanged = true;
-  saveMeta();
+  saveMetaSoon();
   emit modDetailsUpdated(true);
 }
 
@@ -946,7 +956,7 @@ void ModInfoRegular::setLastNexusUpdate(QDateTime time)
 {
   m_LastNexusUpdate = time;
   m_MetaInfoChanged = true;
-  saveMeta();
+  saveMetaSoon();
   emit modDetailsUpdated(true);
 }
 
@@ -959,7 +969,7 @@ void ModInfoRegular::setLastNexusQuery(QDateTime time)
 {
   m_LastNexusQuery  = time;
   m_MetaInfoChanged = true;
-  saveMeta();
+  saveMetaSoon();
   emit modDetailsUpdated(true);
 }
 
@@ -972,7 +982,7 @@ void ModInfoRegular::setNexusLastModified(QDateTime time)
 {
   m_NexusLastModified = time;
   m_MetaInfoChanged   = true;
-  saveMeta();
+  saveMetaSoon();
   emit modDetailsUpdated(true);
 }
 
@@ -985,7 +995,7 @@ void ModInfoRegular::setNexusCategory(int category)
 {
   m_NexusCategory   = category;
   m_MetaInfoChanged = true;
-  saveMeta();
+  saveMetaSoon();
 }
 
 void ModInfoRegular::setCustomURL(QString const& url)
@@ -1085,7 +1095,7 @@ bool ModInfoRegular::setPluginSetting(const QString& pluginName, const QString& 
 {
   m_PluginSettings[pluginName][key] = value;
   m_MetaInfoChanged                 = true;
-  saveMeta();
+  saveMetaSoon();
   return true;
 }
 
@@ -1098,6 +1108,7 @@ ModInfoRegular::clearPluginSettings(const QString& pluginName)
   }
   auto settings = itp->second;
   m_PluginSettings.erase(itp);
-  saveMeta();
+  m_MetaInfoChanged = true;
+  saveMetaSoon();
   return settings;
 }

@@ -402,6 +402,9 @@ public:
    */
   virtual void saveMeta() override;
 
+  // marks meta.ini to be written by the periodic save (see the .cpp)
+  void saveMetaSoon();
+
   void readMeta() override;
 
 private:
