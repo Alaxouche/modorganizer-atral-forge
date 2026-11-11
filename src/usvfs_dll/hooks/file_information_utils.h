@@ -9,6 +9,8 @@
 
 #include <ntdll_declarations.h>
 
+#include "../wine.h"
+
 #include <windows.h>
 
 namespace usvfs::details
@@ -79,8 +81,15 @@ struct FileInformationClassUtilsImpl
 
       if constexpr (HasFieldShortName<FileInformationClass>()) {
         if (info->ShortNameLength > 0) {
-          info->ShortNameLength = static_cast<CCHAR>(
-              GetShortPathNameW(fileName.c_str(), info->ShortName, 8));
+          if (usvfs::runningUnderWine()) {
+            // making an 8.3 name up is slow under Wine, and listings without one are
+            // what file systems give for files that have none
+            info->ShortNameLength = 0;
+            memset(info->ShortName, 0, sizeof(info->ShortName));
+          } else {
+            info->ShortNameLength = static_cast<CCHAR>(
+                GetShortPathNameW(fileName.c_str(), info->ShortName, 8));
+          }
         }
       }
     }

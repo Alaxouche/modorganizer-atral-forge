@@ -17,6 +17,7 @@
 #include "../hookcontext.h"
 #include "../maptracker.h"
 #include "../stringcast_boost.h"
+#include "../wine.h"
 
 #include "dirlisting.h"
 #include "file_information_utils.h"
@@ -1014,14 +1015,20 @@ DLLEXPORT NTSTATUS WINAPI usvfs::hook_NtQueryObject(
       // TODO: is that always true?
       // path should start with \??\X: - we need to replace this by device name
       //
-      WCHAR deviceName[MAX_PATH];
       std::wstring buffer(static_cast<LPCWSTR>(trackerInfo));
-      buffer[6] = L'\0';
 
-      QueryDosDeviceW(buffer.data() + 4, deviceName, ARRAYSIZE(deviceName));
+      // Wine names file objects \??\X:\..., as the tracked path already is, and its
+      // GetFinalPathNameByHandleW fails with ERROR_GEN_FAILURE on a \Device\ name:
+      // Streamline, for one, then cannot find its plugins
+      if (!usvfs::runningUnderWine()) {
+        WCHAR deviceName[MAX_PATH];
+        buffer[6] = L'\0';
 
-      buffer = std::wstring(deviceName) + L'\\' +
-               std::wstring(buffer.data() + 7, buffer.size() - 7);
+        QueryDosDeviceW(buffer.data() + 4, deviceName, ARRAYSIZE(deviceName));
+
+        buffer = std::wstring(deviceName) + L'\\' +
+                 std::wstring(buffer.data() + 7, buffer.size() - 7);
+      }
 
       // the name is put in the buffer AFTER the struct, so the required size if
       // sizeof(OBJECT_NAME_INFORMATION) + the number of bytes for the name + 2 bytes
