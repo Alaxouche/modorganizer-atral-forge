@@ -18,6 +18,7 @@
 #include "../maptracker.h"
 #include "../stringcast_boost.h"
 
+#include "dirlisting.h"
 #include "file_information_utils.h"
 #include "sharedids.h"
 
@@ -254,6 +255,45 @@ RedirectionInfo applyReroute(const usvfs::HookContext::ConstPtr& context,
   return applyReroute(context, callContext, CreateUnicodeString(inAttributes));
 }
 
+// Whether an NT path names a file on a disk, as GetFileType would answer for its handle:
+// a drive, a UNC share or a volume device; not a pipe, a console or another device.
+bool isDiskPath(const UnicodeString& path)
+{
+  if (path.size() < 3) {
+    return false;
+  }
+  const wchar_t* p = static_cast<LPCWSTR>(path);
+  if (wcsncmp(p, LR"(\??\)", 4) == 0 || wcsncmp(p, LR"(\\?\)", 4) == 0) {
+    p += 4;
+    if (_wcsnicmp(p, L"UNC\\", 4) == 0) {
+      return true;
+    }
+  } else if (_wcsnicmp(p, LR"(\Device\HarddiskVolume)", 22) == 0 ||
+             _wcsnicmp(p, LR"(\Device\Mup\)", 12) == 0) {
+    return true;
+  }
+  return iswalpha(p[0]) && p[1] == L':';
+}
+
+// notes a file the process opened: its path, for opens relative to it and for listing
+// it, and whether it may change what listings show
+void trackOpenedFile(HANDLE handle, POBJECT_ATTRIBUTES attributes, ACCESS_MASK access,
+                     ULONG disposition, ULONG options)
+{
+  UnicodeString path = CreateUnicodeString(attributes);
+  if (!isDiskPath(path)) {
+    return;
+  }
+  ntdllHandleTracker.insert(handle, path);
+
+  constexpr ACCESS_MASK changing = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
+                                   FILE_WRITE_ATTRIBUTES | DELETE | GENERIC_WRITE |
+                                   GENERIC_ALL | MAXIMUM_ALLOWED;
+  if ((access & changing) != 0 || disposition != FILE_OPEN ||
+      (options & FILE_DELETE_ON_CLOSE) != 0) {
+    usvfs::listing::noteWritableHandle(handle);
+  }
+}
 int NextDividableBy(int number, int divider)
 {
   return static_cast<int>(
@@ -379,7 +419,6 @@ NTSTATUS addNtSearchData(HANDLE hdl, PUNICODE_STRING FileName,
   return res;
 }
 
-DATA_ID(SearchInfo);
 
 struct Searches
 {
@@ -416,6 +455,12 @@ struct Searches
 
   std::map<HANDLE, Info> info;
 };
+
+// the searches the code below answers (asynchronous queries, information classes
+// without file names); usvfs::listing answers the others
+Searches g_LegacySearches;
+std::recursive_mutex g_LegacyMutex;
+std::atomic<size_t> g_LegacyCount{0};
 
 void gatherVirtualEntries(const UnicodeString& dirName,
                           const usvfs::RedirectionTreeContainer& redir,
@@ -542,19 +587,48 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFile(
         Length, FileInformationClass, ReturnSingleEntry, FileName, RestartScan);
   }
 
+  {
+    std::wstring dirPath;
+    const bool hasSearchPath = usvfs::listing::searchPath(FileHandle, dirPath);
+    if (!hasSearchPath) {
+      const UnicodeString tracked = ntdllHandleTracker.lookup(FileHandle);
+      if (tracked.size() > 0) {
+        dirPath = static_cast<LPCWSTR>(tracked);
+      }
+    }
+    if (dirPath.empty()) {
+      // a handle opened without the hooks: nothing virtual can be in it
+      return ::NtQueryDirectoryFile(FileHandle, Event, ApcRoutine, ApcContext,
+                                    IoStatusBlock, FileInformation, Length,
+                                    FileInformationClass, ReturnSingleEntry, FileName,
+                                    RestartScan);
+    }
+    if (Event == nullptr && ApcRoutine == nullptr) {
+      NTSTATUS answered = STATUS_SUCCESS;
+      if (usvfs::listing::query(FileHandle, dirPath, hasSearchPath, IoStatusBlock,
+                                FileInformation, Length, FileInformationClass,
+                                ReturnSingleEntry != FALSE, FileName,
+                                RestartScan != FALSE, answered)) {
+        return answered;
+      }
+    }
+  }
+
+  std::lock_guard legacyLock(g_LegacyMutex);
+
   //  std::unique_lock<std::recursive_mutex> queryLock;
   std::map<HANDLE, Searches::Info>::iterator infoIter;
   bool firstSearch = false;
 
   {  // scope to limit context lifetime
-    HookContext::ConstPtr context = READ_CONTEXT();
-    Searches& activeSearches      = context->customData<Searches>(SearchInfo);
+    Searches& activeSearches = g_LegacySearches;
     //    queryLock = std::unique_lock<std::recursive_mutex>(activeSearches.queryMutex);
 
     if (RestartScan) {
       auto iter = activeSearches.info.find(FileHandle);
       if (iter != activeSearches.info.end()) {
         activeSearches.info.erase(iter);
+        --g_LegacyCount;
       }
     }
 
@@ -564,8 +638,8 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFile(
   }
 
   if (firstSearch) {
-    HookContext::Ptr context = WRITE_CONTEXT();
-    Searches& activeSearches = context->customData<Searches>(SearchInfo);
+    HookContext::ConstPtr context = READ_CONTEXT();
+    Searches& activeSearches      = g_LegacySearches;
     // tradeoff time: we store this search status even if no virtual results
     // were found. This causes a little extra cost here and in NtClose every
     // time a non-virtual dir is being searched. However if we don't,
@@ -573,16 +647,15 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFile(
     // this (expensive) block would be run again.
     infoIter =
         activeSearches.info.insert(std::make_pair(FileHandle, Searches::Info())).first;
+    ++g_LegacyCount;
     infoIter->second.searchPattern.appendPath(FileName);
 
-    SearchHandleMap& searchMap = context->customData<SearchHandleMap>(SearchHandles);
-    SearchHandleMap::iterator iter = searchMap.find(FileHandle);
-
+    std::wstring rememberedPath;
     UnicodeString searchPath;
-    if (iter != searchMap.end()) {
-      searchPath                           = UnicodeString(iter->second.c_str());
+    if (usvfs::listing::searchPath(FileHandle, rememberedPath)) {
+      searchPath                           = UnicodeString(rememberedPath.c_str());
       infoIter->second.currentSearchHandle = CreateFileW(
-          iter->second.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+          rememberedPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     } else {
       searchPath = ntdllHandleTracker.lookup(FileHandle);
@@ -697,19 +770,47 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFileEx(
                                     FileInformationClass, QueryFlags, FileName);
   }
 
+  {
+    std::wstring dirPath;
+    const bool hasSearchPath = usvfs::listing::searchPath(FileHandle, dirPath);
+    if (!hasSearchPath) {
+      const UnicodeString tracked = ntdllHandleTracker.lookup(FileHandle);
+      if (tracked.size() > 0) {
+        dirPath = static_cast<LPCWSTR>(tracked);
+      }
+    }
+    if (dirPath.empty()) {
+      return ::NtQueryDirectoryFileEx(FileHandle, Event, ApcRoutine, ApcContext,
+                                      IoStatusBlock, FileInformation, Length,
+                                      FileInformationClass, QueryFlags, FileName);
+    }
+    if (Event == nullptr && ApcRoutine == nullptr &&
+        (QueryFlags & ~ULONG(SL_RESTART_SCAN | SL_RETURN_SINGLE_ENTRY)) == 0) {
+      NTSTATUS answered = STATUS_SUCCESS;
+      if (usvfs::listing::query(FileHandle, dirPath, hasSearchPath, IoStatusBlock,
+                                FileInformation, Length, FileInformationClass,
+                                (QueryFlags & SL_RETURN_SINGLE_ENTRY) != 0, FileName,
+                                (QueryFlags & SL_RESTART_SCAN) != 0, answered)) {
+        return answered;
+      }
+    }
+  }
+
+  std::lock_guard legacyLock(g_LegacyMutex);
+
   //  std::unique_lock<std::recursive_mutex> queryLock;
   std::map<HANDLE, Searches::Info>::iterator infoIter;
   bool firstSearch = false;
 
   {  // scope to limit context lifetime
-    HookContext::ConstPtr context = READ_CONTEXT();
-    Searches& activeSearches      = context->customData<Searches>(SearchInfo);
+    Searches& activeSearches = g_LegacySearches;
     //    queryLock = std::unique_lock<std::recursive_mutex>(activeSearches.queryMutex);
 
     if (QueryFlags & SL_RESTART_SCAN) {
       auto iter = activeSearches.info.find(FileHandle);
       if (iter != activeSearches.info.end()) {
         activeSearches.info.erase(iter);
+        --g_LegacyCount;
       }
     }
 
@@ -719,8 +820,8 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFileEx(
   }
 
   if (firstSearch) {
-    HookContext::Ptr context = WRITE_CONTEXT();
-    Searches& activeSearches = context->customData<Searches>(SearchInfo);
+    HookContext::ConstPtr context = READ_CONTEXT();
+    Searches& activeSearches      = g_LegacySearches;
     // tradeoff time: we store this search status even if no virtual results
     // were found. This causes a little extra cost here and in NtClose every
     // time a non-virtual dir is being searched. However if we don't,
@@ -728,16 +829,15 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFileEx(
     // this (expensive) block would be run again.
     infoIter =
         activeSearches.info.insert(std::make_pair(FileHandle, Searches::Info())).first;
+    ++g_LegacyCount;
     infoIter->second.searchPattern.appendPath(FileName);
 
-    SearchHandleMap& searchMap = context->customData<SearchHandleMap>(SearchHandles);
-    SearchHandleMap::iterator iter = searchMap.find(FileHandle);
-
+    std::wstring rememberedPath;
     UnicodeString searchPath;
-    if (iter != searchMap.end()) {
-      searchPath                           = UnicodeString(iter->second.c_str());
+    if (usvfs::listing::searchPath(FileHandle, rememberedPath)) {
+      searchPath                           = UnicodeString(rememberedPath.c_str());
       infoIter->second.currentSearchHandle = CreateFileW(
-          iter->second.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+          rememberedPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     } else {
       searchPath = ntdllHandleTracker.lookup(FileHandle);
@@ -1149,9 +1249,7 @@ NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
     POST_REALCALL
     if (SUCCEEDED(res) && storePath) {
       // store the original search path for use during iteration
-      READ_CONTEXT()->customData<SearchHandleMap>(SearchHandles)[*FileHandle] =
-          static_cast<LPCWSTR>(fullName);
-#pragma message("need to clean up this handle in CloseHandle call")
+      usvfs::listing::rememberSearchPath(*FileHandle, static_cast<LPCWSTR>(fullName));
     }
 
     if (redir.redirected) {
@@ -1180,9 +1278,9 @@ NTSTATUS WINAPI usvfs::hook_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAc
 {
   NTSTATUS res = ntdll_mess_NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes,
                                        IoStatusBlock, ShareAccess, OpenOptions);
-  if (res >= 0 && ObjectAttributes && FileHandle &&
-      GetFileType(*FileHandle) == FILE_TYPE_DISK)
-    ntdllHandleTracker.insert(*FileHandle, CreateUnicodeString(ObjectAttributes));
+  if (res >= 0 && ObjectAttributes && FileHandle) {
+    trackOpenedFile(*FileHandle, ObjectAttributes, DesiredAccess, FILE_OPEN, OpenOptions);
+  }
   return res;
 }
 
@@ -1303,8 +1401,7 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
           ((FileAttributes & FILE_OPEN_FOR_BACKUP_INTENT) ==
            FILE_OPEN_FOR_BACKUP_INTENT)) {
         // store the original search path for use during iteration
-        WRITE_CONTEXT()->customData<SearchHandleMap>(SearchHandles)[*FileHandle] =
-            inPathW;
+        usvfs::listing::rememberSearchPath(*FileHandle, inPathW);
       }
     }
 
@@ -1348,9 +1445,10 @@ NTSTATUS WINAPI usvfs::hook_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK Desired
                                          IoStatusBlock, AllocationSize, FileAttributes,
                                          ShareAccess, CreateDisposition, CreateOptions,
                                          EaBuffer, EaLength);
-  if (res >= 0 && ObjectAttributes && FileHandle &&
-      GetFileType(*FileHandle) == FILE_TYPE_DISK)
-    ntdllHandleTracker.insert(*FileHandle, CreateUnicodeString(ObjectAttributes));
+  if (res >= 0 && ObjectAttributes && FileHandle) {
+    trackOpenedFile(*FileHandle, ObjectAttributes, DesiredAccess, CreateDisposition,
+                    CreateOptions);
+  }
   return res;
 }
 
@@ -1363,36 +1461,25 @@ NTSTATUS WINAPI usvfs::hook_NtClose(HANDLE Handle)
   HOOK_START_GROUP(MutExHookGroup::ALL_GROUPS)
   bool log = false;
 
-  if ((::GetFileType(Handle) == FILE_TYPE_DISK)) {
-    HookContext::Ptr context = WRITE_CONTEXT();
+  // Everything kept for the handle goes, whatever kind of handle it is: the maps only
+  // ever hold handles of files, and looking an absent handle up costs less than asking
+  // the kernel for the type of every handle closed.
+  usvfs::listing::forgetHandle(Handle);
 
-    {  // clean up search data associated with this handle part 1
-      Searches& activeSearches = context->customData<Searches>(SearchInfo);
-      //      std::lock_guard<std::recursive_mutex> lock(activeSearches.queryMutex);
-      auto iter = activeSearches.info.find(Handle);
-      if (iter != activeSearches.info.end()) {
-        if (iter->second.currentSearchHandle != INVALID_HANDLE_VALUE) {
-          ::CloseHandle(iter->second.currentSearchHandle);
-        }
-
-        activeSearches.info.erase(iter);
-        log = true;
+  if (g_LegacyCount.load() > 0) {
+    std::lock_guard legacyLock(g_LegacyMutex);
+    auto iter = g_LegacySearches.info.find(Handle);
+    if (iter != g_LegacySearches.info.end()) {
+      if (iter->second.currentSearchHandle != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(iter->second.currentSearchHandle);
       }
-    }
-
-    {
-      SearchHandleMap& searchHandles =
-          context->customData<SearchHandleMap>(SearchHandles);
-      auto iter = searchHandles.find(Handle);
-      if (iter != searchHandles.end()) {
-        searchHandles.erase(iter);
-        log = true;
-      }
+      g_LegacySearches.info.erase(iter);
+      --g_LegacyCount;
+      log = true;
     }
   }
 
-  if (GetFileType(Handle) == FILE_TYPE_DISK)
-    ntdllHandleTracker.erase(Handle);
+  ntdllHandleTracker.erase(Handle);
 
   PRE_REALCALL
   res = ::NtClose(Handle);

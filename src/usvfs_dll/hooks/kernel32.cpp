@@ -1,4 +1,5 @@
 #include "kernel32.h"
+#include "dirlisting.h"
 #include "sharedids.h"
 
 #include "../hookcallcontext.h"
@@ -545,6 +546,9 @@ DWORD WINAPI usvfs::hook_GetFileAttributesW(LPCWSTR lpFileName)
 
 DWORD WINAPI usvfs::hook_SetFileAttributesW(LPCWSTR lpFileName, DWORD dwFileAttributes)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   DWORD res = 0UL;
 
   HOOK_START_GROUP(MutExHookGroup::FILE_ATTRIBUTES)
@@ -566,6 +570,9 @@ DWORD WINAPI usvfs::hook_SetFileAttributesW(LPCWSTR lpFileName, DWORD dwFileAttr
 
 BOOL WINAPI usvfs::hook_DeleteFileW(LPCWSTR lpFileName)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::DELETE_FILE)
@@ -611,6 +618,9 @@ BOOL rewriteChangedDrives(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName,
 
 BOOL WINAPI usvfs::hook_MoveFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -638,6 +648,9 @@ BOOL WINAPI usvfs::hook_MoveFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileNam
 
 BOOL WINAPI usvfs::hook_MoveFileW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -735,6 +748,9 @@ BOOL WINAPI usvfs::hook_MoveFileW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileN
 BOOL WINAPI usvfs::hook_MoveFileExA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName,
                                     DWORD dwFlags)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -774,6 +790,9 @@ BOOL WINAPI usvfs::hook_MoveFileExA(LPCSTR lpExistingFileName, LPCSTR lpNewFileN
 BOOL WINAPI usvfs::hook_MoveFileExW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName,
                                     DWORD dwFlags)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -871,6 +890,9 @@ BOOL WINAPI usvfs::hook_MoveFileWithProgressA(LPCSTR lpExistingFileName,
                                               LPPROGRESS_ROUTINE lpProgressRoutine,
                                               LPVOID lpData, DWORD dwFlags)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -913,6 +935,9 @@ BOOL WINAPI usvfs::hook_MoveFileWithProgressW(LPCWSTR lpExistingFileName,
                                               LPPROGRESS_ROUTINE lpProgressRoutine,
                                               LPVOID lpData, DWORD dwFlags)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
 
   // TODO: Remove all redundant hooks to moveFile alternatives.
   // it would appear that all other moveFile functions end up calling this one with no
@@ -1022,6 +1047,9 @@ BOOL WINAPI usvfs::hook_CopyFileExW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFil
                                     LPPROGRESS_ROUTINE lpProgressRoutine, LPVOID lpData,
                                     LPBOOL pbCancel, DWORD dwCopyFlags)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::SHELL_FILEOP)
@@ -1509,10 +1537,8 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
     }
   }
 
-  if (res != INVALID_HANDLE_VALUE) {
-    // store the original search path for use during iteration
-    WRITE_CONTEXT()->customData<SearchHandleMap>(SearchHandles)[res] = lpFileName;
-  }
+  // The directory handle FindFirstFileExW opens for the search is noted with its path by
+  // the NtOpenFile hook; the search handle it returns is no handle the listing hooks see.
 
   LOG_CALL()
       .PARAM(lpFileName)
@@ -1741,6 +1767,9 @@ DWORD WINAPI usvfs::hook_GetPrivateProfileSectionW(LPCWSTR lpAppName,
 BOOL WINAPI usvfs::hook_WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName,
                                                    LPCSTR lpString, LPCSTR lpFileName)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = false;
 
   HOOK_START_GROUP(MutExHookGroup::OPEN_FILE)
@@ -1786,6 +1815,9 @@ BOOL WINAPI usvfs::hook_WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKe
 BOOL WINAPI usvfs::hook_WritePrivateProfileStringW(LPCWSTR lpAppName, LPCWSTR lpKeyName,
                                                    LPCWSTR lpString, LPCWSTR lpFileName)
 {
+  // listings kept in memory may show what this changes
+  usvfs::listing::noteChange();
+
   BOOL res = false;
 
   HOOK_START_GROUP(MutExHookGroup::OPEN_FILE)
