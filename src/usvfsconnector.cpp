@@ -667,7 +667,6 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
         results.isListed[i] = isListed;
         results.done[i].store(true);
         ++results.finished;
-        results.finished.notify_all();
       }
     });
   }

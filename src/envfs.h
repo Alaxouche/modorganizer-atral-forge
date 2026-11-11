@@ -4,6 +4,9 @@
 #include "thread_utils.h"
 #include <thread>
 
+#include <windows.h>
+#pragma comment(lib, "Synchronization.lib")
+
 namespace env
 {
 
@@ -81,7 +84,7 @@ public:
         break;
       }
 
-      m_freed.wait(freed);
+      waitFreed(freed);
     }
   }
 
@@ -104,7 +107,7 @@ public:
       }
 
       // returns at once if a thread was freed since the load
-      m_freed.wait(freed);
+      waitFreed(freed);
     }
   }
 
@@ -117,10 +120,18 @@ public:
   }
 
 private:
+  // WaitOnAddress rather than std::atomic::wait: the latter comes from
+  // msvcp140_atomic_wait.dll, which neither MO2 nor every Visual C++ runtime ships;
+  // this is the same wait, from Windows itself (and Wine)
+  void waitFreed(std::uint64_t seen)
+  {
+    WaitOnAddress(&m_freed, &seen, sizeof(seen), INFINITE);
+  }
+
   void notifyFreed()
   {
     m_freed.fetch_add(1);
-    m_freed.notify_all();
+    WakeByAddressAll(&m_freed);
   }
 
   struct ThreadInfo
