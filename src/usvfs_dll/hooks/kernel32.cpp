@@ -1,5 +1,6 @@
 #include "kernel32.h"
 #include "dirlisting.h"
+#include "ini_cache.h"
 #include "sharedids.h"
 
 #include "../hookcallcontext.h"
@@ -1614,6 +1615,18 @@ HRESULT WINAPI usvfs::hook_CopyFile2(PCWSTR pwszExistingFileName,
   return res;
 }
 
+// One line in the log at the first answer of the INI cache, then every 50,000, to see
+// that it works and how much of the reads it takes.
+static void logIniCacheProgress()
+{
+  const auto stats = usvfs::ini_cache::stats();
+  if (stats.answered % 50000 == 1) {
+    spdlog::get("usvfs")->info(
+        "INI cache: {} reads answered, {} left to Windows, {} files parsed",
+        stats.answered, stats.passed, stats.fileReads);
+  }
+}
+
 DWORD WINAPI usvfs::hook_GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName,
                                                   LPCSTR lpDefault,
                                                   LPSTR lpReturnedString, DWORD nSize,
@@ -1632,6 +1645,15 @@ DWORD WINAPI usvfs::hook_GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKey
 
   RerouteW reroute = RerouteW::create(
       READ_CONTEXT(), callContext, ush::string_cast<std::wstring>(lpFileName).c_str());
+
+  if (const auto cached = ini_cache::getStringA(lpAppName, lpKeyName, lpDefault,
+                                                lpReturnedString, nSize,
+                                                reroute.fileName())) {
+    res = *cached;
+    callContext.updateLastError();
+    logIniCacheProgress();
+    return res;
+  }
 
   PRE_REALCALL
   res = ::GetPrivateProfileStringA(
@@ -1671,6 +1693,15 @@ DWORD WINAPI usvfs::hook_GetPrivateProfileStringW(LPCWSTR lpAppName, LPCWSTR lpK
   }
 
   RerouteW reroute = RerouteW::create(READ_CONTEXT(), callContext, lpFileName);
+
+  if (const auto cached = ini_cache::getStringW(lpAppName, lpKeyName, lpDefault,
+                                                lpReturnedString, nSize,
+                                                reroute.fileName())) {
+    res = *cached;
+    callContext.updateLastError();
+    logIniCacheProgress();
+    return res;
+  }
 
   PRE_REALCALL
   res = ::GetPrivateProfileStringW(lpAppName, lpKeyName, lpDefault, lpReturnedString,
