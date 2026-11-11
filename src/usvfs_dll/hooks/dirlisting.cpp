@@ -361,7 +361,24 @@ namespace
       return;
     }
 
-    readAll(handle, fileInformationClass, nullptr, true, layout,
+    // A single entry wanted from a directory is asked for by its name, which the file
+    // system finds in its index instead of reading the whole directory; the root of
+    // a mod often gives one file to a listing that matches a pattern.
+    std::wstring single;
+    UNICODE_STRING singleName{};
+    PUNICODE_STRING filter = nullptr;
+    if (source.wanted.size() == 1) {
+      const VirtualEntry& entry = entries[source.wanted.begin()->second.front()];
+      if (entry.sourceName.find_first_of(L"*?<>\"") == std::wstring::npos) {
+        single                   = entry.sourceName;
+        singleName.Buffer        = single.data();
+        singleName.Length        = static_cast<USHORT>(single.size() * sizeof(wchar_t));
+        singleName.MaximumLength = singleName.Length;
+        filter                   = &singleName;
+      }
+    }
+
+    readAll(handle, fileInformationClass, filter, true, layout,
             [&](const std::byte* record, size_t size) {
               const auto iter = source.wanted.find(upper(recordName(record, layout)));
               if (iter == source.wanted.end()) {
@@ -500,21 +517,37 @@ namespace
     return pattern;
   }
 
-  bool isSkipped(std::wstring_view name, bool directory,
-                 const std::vector<std::string>& skipSuffixes,
-                 const std::vector<std::string>& skipDirectories)
+  bool endsWithNoCase(std::wstring_view s, std::wstring_view suffix)
   {
-    const std::string nameU8 = ush::string_cast<std::string>(
-        std::wstring(name).c_str(), ush::CodePage::UTF8);
+    return s.size() >= suffix.size() &&
+           _wcsnicmp(s.data() + s.size() - suffix.size(), suffix.data(),
+                     suffix.size()) == 0;
+  }
+
+  // the skip lists of the instance, which MO2 gives in UTF-8, as wide strings
+  std::vector<std::wstring> widen(const std::vector<std::string>& list)
+  {
+    std::vector<std::wstring> out;
+    out.reserve(list.size());
+    for (const std::string& s : list) {
+      out.push_back(ush::string_cast<std::wstring>(s, ush::CodePage::UTF8));
+    }
+    return out;
+  }
+
+  bool isSkipped(std::wstring_view name, bool directory,
+                 const std::vector<std::wstring>& skipSuffixes,
+                 const std::vector<std::wstring>& skipDirectories)
+  {
     if (directory) {
-      for (const std::string& skip : skipDirectories) {
-        if (boost::algorithm::iequals(nameU8, skip)) {
+      for (const std::wstring& skip : skipDirectories) {
+        if (name.size() == skip.size() && endsWithNoCase(name, skip)) {
           return true;
         }
       }
     } else {
-      for (const std::string& skip : skipSuffixes) {
-        if (boost::algorithm::iends_with(nameU8, skip)) {
+      for (const std::wstring& skip : skipSuffixes) {
+        if (endsWithNoCase(name, skip)) {
           return true;
         }
       }
@@ -532,7 +565,7 @@ namespace
   {
     std::vector<VirtualEntry> entries;
     bool fromMod = false;
-    std::vector<std::string> skipSuffixes, skipDirectories;
+    std::vector<std::wstring> skipSuffixes, skipDirectories;
 
     {
       const auto context = usvfs::HookContext::readAccess(__FUNCTION__);
@@ -578,8 +611,8 @@ namespace
       }
 
       if (fromMod) {
-        skipSuffixes    = context->skipFileSuffixes();
-        skipDirectories = context->skipDirectories();
+        skipSuffixes    = widen(context->skipFileSuffixes());
+        skipDirectories = widen(context->skipDirectories());
       }
     }
 
@@ -593,24 +626,21 @@ namespace
 
     // The directory itself first, without the names the tree maps from elsewhere. A
     // handle opened to search the directory was rerouted to a source directory of the
-    // tree; the directory is opened again by its own path for its own entries, which the
-    // create hook does not reroute when it really exists (the game's data folder).
+    // tree; for its own entries the directory is what the create hook would open by its
+    // own path: the directory itself where it really exists (the game's data folder),
+    // the same source otherwise.
     HANDLE realHandle = fileHandle;
     HANDLE ownHandle  = INVALID_HANDLE_VALUE;
     if (hasSearchPath) {
-      ownHandle = CreateFileW(dirPath.c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-      if (ownHandle != INVALID_HANDLE_VALUE) {
-        realHandle = ownHandle;
-        restart    = true;
-
-        // only a directory that does not really exist was rerouted to a mod
-        FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
-        const DWORD attributes = GetFileAttributesW(dirPath.c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES &&
-            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-          fromMod = false;
+      FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
+      const DWORD attributes = GetFileAttributesW(dirPath.c_str());
+      if (attributes != INVALID_FILE_ATTRIBUTES &&
+          (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        ownHandle = openDirectory(dirPath);
+        if (ownHandle != INVALID_HANDLE_VALUE) {
+          realHandle = ownHandle;
+          restart    = true;
+          fromMod    = false;
         }
       }
     }
@@ -634,7 +664,8 @@ namespace
               listing->add(record, size);
             });
     if (ownHandle != INVALID_HANDLE_VALUE) {
-      CloseHandle(ownHandle);
+      FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
+      ::NtClose(ownHandle);
     }
 
     // then the entries of the tree, read from their source directories, each once
