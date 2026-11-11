@@ -743,8 +743,12 @@ BOOL WINAPI usvfsVirtualLinkDirectoryStatic(LPCWSTR source, LPCWSTR destination,
       std::wstring sourceP(source);
       std::wstring sourceW      = sourceP + L"\\";
       std::wstring destinationW = std::wstring(destination) + L"\\";
-      if (sourceP.length() >= MAX_PATH && !ush::startswith(sourceP.c_str(), LR"(\\?\)"))
+      if (sourceP.length() >= MAX_PATH && !ush::startswith(sourceP.c_str(), LR"(\\?\)")) {
+        // Windows takes a \\?\ path as it is: the forward slashes MO2 passes would make
+        // a long source folder read as empty
+        std::replace(sourceP.begin(), sourceP.end(), L'/', L'\\');
         sourceP = LR"(\\?\)" + sourceP;
+      }
 
       for (winapi::ex::wide::FileResult file :
            winapi::ex::wide::quickFindFiles(sourceP.c_str(), L"*")) {
@@ -809,6 +813,125 @@ BOOL WINAPI usvfsVirtualLinkDirectoryStatic(LPCWSTR source, LPCWSTR destination,
   } catch (const std::exception& e) {
     spdlog::get("usvfs")->error("failed to copy file {}", e.what());
     // TODO: no clue what's wrong
+    SetLastError(ERROR_INVALID_DATA);
+    return FALSE;
+  }
+}
+
+BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination,
+                                             unsigned int flags, LPCWSTR listing)
+{
+  if (listing == nullptr || (flags & LINKFLAG_RECURSIVE) == 0) {
+    return usvfsVirtualLinkDirectoryStatic(source, destination, flags);
+  }
+
+  // The tree this builds is the one usvfsVirtualLinkDirectoryStatic builds from the
+  // disk, node for node, flags included: the caller walked the directory already.
+  try {
+    if ((flags & LINKFLAG_FAILIFEXISTS) && winapi::ex::wide::fileExists(destination)) {
+      SetLastError(ERROR_FILE_EXISTS);
+      return FALSE;
+    }
+
+    if (!assertPathExists(context->redirectionTable(), destination)) {
+      SetLastError(ERROR_PATH_NOT_FOUND);
+      return FALSE;
+    }
+
+    const auto skipDirectories  = context->skipDirectories();
+    const auto skipFileSuffixes = context->skipFileSuffixes();
+
+    const std::string sourceU8 = ush::string_cast<std::string>(source, ush::CodePage::UTF8);
+    const std::string destinationU8 =
+        ush::string_cast<std::string>(destination, ush::CodePage::UTF8);
+
+    context->redirectionTable().addDirectory(
+        destination, usvfs::RedirectionDataLocal(sourceU8 + "\\"),
+        usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(flags),
+        (flags & LINKFLAG_CREATETARGET) != 0);
+
+    // a skipped directory hides everything below it
+    std::string skippedPrefix;
+
+    for (LPCWSTR entry = listing; *entry != L'\0'; entry += wcslen(entry) + 1) {
+      std::string relative = ush::string_cast<std::string>(entry, ush::CodePage::UTF8);
+      std::replace(relative.begin(), relative.end(), '/', '\\');
+
+      if (!skippedPrefix.empty() &&
+          boost::algorithm::istarts_with(relative, skippedPrefix)) {
+        continue;
+      }
+      skippedPrefix.clear();
+
+      const bool isDirectory = !relative.empty() && relative.back() == '\\';
+      if (isDirectory) {
+        relative.pop_back();
+      }
+      if (relative.empty()) {
+        continue;
+      }
+
+      const size_t slash       = relative.find_last_of('\\');
+      const std::string nameU8 =
+          slash == std::string::npos ? relative : relative.substr(slash + 1);
+      const std::string sourceDirU8 =
+          sourceU8 + "\\" +
+          (slash == std::string::npos ? std::string() : relative.substr(0, slash + 1));
+      const std::string destinationDirU8 =
+          destinationU8 + "\\" +
+          (slash == std::string::npos ? std::string() : relative.substr(0, slash + 1));
+
+      if (isDirectory) {
+        if (fileNameInSkipDirectories(nameU8, skipDirectories)) {
+          if (flags & LINKFLAG_FAILIFSKIPPED) {
+            return FALSE;
+          }
+          skippedPrefix = relative + "\\";
+          continue;
+        }
+
+        const std::wstring destinationDir =
+            ush::string_cast<std::wstring>(destinationDirU8 + nameU8, ush::CodePage::UTF8);
+        if ((flags & LINKFLAG_FAILIFEXISTS) &&
+            winapi::ex::wide::fileExists(destinationDir.c_str())) {
+          // the static link of this directory would have failed and linked nothing of it
+          skippedPrefix = relative + "\\";
+          continue;
+        }
+
+        context->redirectionTable().addDirectory(
+            destinationDir, usvfs::RedirectionDataLocal(sourceDirU8 + nameU8 + "\\"),
+            usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(flags),
+            (flags & LINKFLAG_CREATETARGET) != 0);
+      } else {
+        if (fileNameInSkipSuffixes(nameU8, skipFileSuffixes)) {
+          if (flags & LINKFLAG_FAILIFSKIPPED) {
+            return FALSE;
+          }
+          continue;
+        }
+
+        // the same arguments as the static link, which passes true where addFile takes
+        // the node flags
+        context->redirectionTable().addFile(
+            bfs::path(ush::string_cast<std::wstring>(destinationDirU8 + nameU8,
+                                                     ush::CodePage::UTF8)),
+            usvfs::RedirectionDataLocal(sourceDirU8 + nameU8), true);
+
+        if (shouldAddToInverseTree(nameU8)) {
+          context->inverseTable().addFile(
+              bfs::path(ush::string_cast<std::wstring>(sourceDirU8 + nameU8,
+                                                       ush::CodePage::UTF8)),
+              usvfs::RedirectionDataLocal(destinationDirU8 + nameU8), true);
+        }
+      }
+    }
+
+    context->updateParameters();
+
+    return TRUE;
+  } catch (const std::exception& e) {
+    spdlog::get("usvfs")->error("failed to link a listing {}", e.what());
     SetLastError(ERROR_INVALID_DATA);
     return FALSE;
   }

@@ -86,6 +86,22 @@ extern "C"
                                                         unsigned int flags);
 
   /**
+   * link a directory virtually as usvfsVirtualLinkDirectoryStatic does, from a listing
+   * of its content that the caller made instead of reading the disk again: a caller
+   * that walked the directory already saves the second walk. The tree is the same.
+   * @param listing every file and directory below source, relative to it, each ended
+   *   with a null character and the whole ended with an empty one; a directory ends
+   *   with a backslash ("textures\\", "textures\\a.dds"), and comes before what it
+   *   holds. The skipped suffixes and directories apply as in
+   *   usvfsVirtualLinkDirectoryStatic. Without LINKFLAG_RECURSIVE or a listing, this is
+   *   usvfsVirtualLinkDirectoryStatic.
+   */
+  DLLEXPORT BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source,
+                                                         LPCWSTR destination,
+                                                         unsigned int flags,
+                                                         LPCWSTR listing);
+
+  /**
    * connect to a virtual filesystem as a controller, without hooking the calling
    * process. Please note that you can only be connected to one vfs, so this will
    * silently disconnect from a previous vfs.
