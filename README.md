@@ -1,59 +1,81 @@
-# USVFS
+# usvfs, Atral Forge build
 
-[![License](https://img.shields.io/:license-gpl-blue.svg)](http://www.gnu.org/licenses/gpl-3.0.en.html)
-[![Build](https://github.com/ModOrganizer2/usvfs/actions/workflows/build.yml/badge.svg)](https://github.com/ModOrganizer2/usvfs/actions)
+A build of [usvfs](https://github.com/ModOrganizer2/usvfs), the virtual file system of
+Mod Organizer 2, made faster for very large mod lists and fixed for Wine and Proton. It
+starts from the official usvfs 0.5.7.2 (`master` at `57f1ea5`, by Sebastian Herbord and
+the ModOrganizer2 team) and only changes what the commits on the `forge` branch describe.
 
-USVFS (short for User Space Virtual File System) aims to allow windows applications to
-create file or directory links that are visible to only a select set of processes.
-It does so by using api hooking to fool file access functions into discovering/opening
-files that are in fact somewhere else.
+usvfs is free software under the GNU General Public License, version 3 or later (see
+`LICENSE`); so is this build. The source of every binary distributed is this
+repository at the tag of its version.
 
-## Current state
+Version string: `0.5.7.2-atral-forge.N`. The DLL keeps the official API, so any MO2 2.5.x
+can load it; the MO2 Atral Forge executable also uses the one function it adds.
 
-USVFS is work in progress and should be considered in alpha state.
-It is a core component of Mod Organizer v2 <https://github.com/ModOrganizer2/modorganizer>
-and thus receives serious real world testing.
+## What changes
 
-## Building
+1. **Directory listings made once, from memory.** The official build lists a virtual
+   directory one mapped entry at a time: an open of the entry's source directory, a query
+   for that one name and a close, with one source per call. The root of a data folder
+   that 3,600 mods add to took 5,600 opens on every listing, and the game's script
+   extender plugins list it again and again while it starts. A listing is now made whole
+   on the first query of a handle, each source directory read once (on threads of the
+   process pool when there are many), then handed out from memory. It is kept for the
+   next handles of the same directory while the process has changed no file, the tree of
+   the instance has not changed and `USVFS_DIRCACHE_TTL_MS` (30 s by default, `0` turns
+   this off) has not passed.
+2. **A shared lock for readers.** The hook context was taken exclusively for reading
+   too, so the threads of a game ran their file calls one at a time. Readers now share
+   it; closing a handle no longer takes it at all.
+3. **Lighter opens.** Opening an existing file no longer asks its attributes through the
+   hooked `GetFileAttributesW` first; plain drive-letter paths are looked up in the tree
+   without boost path normalisation or a conversion per component; the handle map is
+   split in shards and keeps only the handles that need their path; the hook stack of a
+   thread is a `thread_local`.
+4. **`usvfsVirtualLinkDirectoryListing`**, which links a directory from a listing its
+   caller already made (MO2 walks its mods to refresh them) instead of reading the disk
+   again. The tree is the same, node for node.
+5. **An INI cache.** `GetPrivateProfileString` makes Windows open, read and scan the
+   whole file for every key. The hooks answer from a parsed copy while the file is
+   unchanged, as Windows would, and leave anything else to Windows.
+   `USVFS_INICACHE=0` turns it off.
+6. **Fixes:**
+   - source folders of 260 characters or more were read as empty (forward slashes after
+     a `\\?\` prefix);
+   - the files of a mod directory that MO2 leaves out of the tree (`.mohidden`) showed
+     in listings of that directory;
+   - under Wine, `NtQueryObject` gave rerouted handles a `\Device\` name that Wine's
+     `GetFinalPathNameByHandleW` rejects (Streamline could not find its plugins), and
+     8.3 names were made up through `GetShortPathNameW`, which is slow there. Virtual
+     entries carry no 8.3 name on any system: the name was the alias of the source
+     directory.
 
-You will need `cmake`, Python 3+ and `vcpkg` to build USVFS:
+## Measured
 
-```pwsh
-cmake --preset vs2022-windows-x64
-cmake --build --preset vs2022-windows-x64 --config Release
+A copy of a 3,600-mod Skyrim list (310,000 files in Data) through the VFS, without MO2
+(`vfshost` and `vfsprobe`, alternated, medians):
 
-# only if you need to hook x86 applications
-cmake --preset vs2022-windows-x86
-cmake --build --preset vs2022-windows-x86 --config Release
+| | official 0.5.7.2 | this build |
+|---|---|---|
+| link the VFS from the listings | 8.2 s (from the disk) | 4.7 s |
+| list the root of Data ×10 | 3.8 s | 52 ms |
+| list SKSE\Plugins ×10 | 0.7 s | 16 ms |
+| walk all of Data | 30.5 s | 6.3 s |
+| open 50,000 files on 8 threads | 3.4 s | 0.8 s |
+| open and close one mapped file | 80.7 µs | 58.3 µs |
+| read one INI key | 110 µs | 10 µs |
+
+A full listing of Data, with every size, attribute and time, and a dump of the whole
+tree are byte for byte the same as the official build's. The official test suite passes.
+
+## Build
+
+As the official usvfs: `cmake`, vcpkg, Visual Studio 2022. For example:
+
+```
+cmake -S . -B vsbuild64 -A x64 -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON
+cmake --build vsbuild64 --config RelWithDebInfo --target usvfs_dll usvfs_proxy
 ```
 
-## Comparison to symbolic links
-
-The following is based on the final goal for USVFS and doesn't necessary reflect the
-current development state.
-
-Unlike symbolic file links provided by NTFS
-
-- links aren't visible to all applications but only to those the caller chooses
-- links disappear when the "session ends"
-- doesn't require write access to the link destination
-- doesn't require administrator rights (neither for installation nor for use)
-- links are filesystem independent so you can create links on fat32 drives, read-only media and network drives
-- can link multiple directories on top of a single destination (overlaying)
-- can also "virtually" unlink files, thus make them invisible to processes or replace existing files
-
-There are of course drawbacks
-
-- will always impose a memory and cpu overhead though hopefully those will be marginal
-- becomes active only during the initialization phase of each process so it may not be active at the time dependent dlls are loaded
-- introduces a new source of bugs that can cause hard to diagnose problems in affected processes
-- may rub antivirus software the wrong way as the used techniques are similar to what some malware does.
-
-## License
-
-USVFS is currently licensed under the GPLv3 but this may change in the future.
-
-## Contributing
-
-Contributions are very welcome but please notice that since I'm still undecided on
-licensing I have to ask all contributors to agree to future licensing changes.
+and the same with `-A Win32`, `x86-windows-static-md` and `vsbuild32` for the 32-bit DLL
+and proxy, which MO2 also needs.

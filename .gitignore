@@ -32,3 +32,8 @@ msbuild.log
 /stdout_32.log
 
 .vscode
+
+# made by package.ps1, and by tests that need the DLL in place
+/dist/
+/lib/
+/bin/
