@@ -853,6 +853,11 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
     // a skipped directory hides everything below it
     std::string skippedPrefix;
 
+    // the node of the directory the last file went to: the files of a directory come
+    // one after the other, and need not be looked up from the root each
+    std::string currentDirU8;
+    usvfs::RedirectionTree* currentDir = nullptr;
+
     for (LPCWSTR entry = listing; *entry != L'\0'; entry += wcslen(entry) + 1) {
       std::string relative = ush::string_cast<std::string>(entry, ush::CodePage::UTF8);
       std::replace(relative.begin(), relative.end(), '/', '\\');
@@ -913,10 +918,21 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
 
         // the same arguments as the static link, which passes true where addFile takes
         // the node flags
-        context->redirectionTable().addFile(
-            bfs::path(ush::string_cast<std::wstring>(destinationDirU8 + nameU8,
-                                                     ush::CodePage::UTF8)),
-            usvfs::RedirectionDataLocal(sourceDirU8 + nameU8), true);
+        auto& table = context->redirectionTable();
+        if (destinationDirU8 != currentDirU8) {
+          currentDirU8 = destinationDirU8;
+          auto node    = table->findNode(bfs::path(ush::string_cast<std::wstring>(
+              destinationDirU8.substr(0, destinationDirU8.size() - 1), ush::CodePage::UTF8)));
+          currentDir   = node.get() != nullptr ? node.get().get() : nullptr;
+        }
+        if (!table.addFileBelow(currentDir, nameU8,
+                                usvfs::RedirectionDataLocal(sourceDirU8 + nameU8), true)) {
+          currentDirU8.clear();
+          currentDir = nullptr;
+          table.addFile(bfs::path(ush::string_cast<std::wstring>(destinationDirU8 + nameU8,
+                                                                 ush::CodePage::UTF8)),
+                        usvfs::RedirectionDataLocal(sourceDirU8 + nameU8), true);
+        }
 
         if (shouldAddToInverseTree(nameU8)) {
           context->inverseTable().addFile(

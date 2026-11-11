@@ -211,6 +211,33 @@ public:
     }
   }
 
+  /**
+   * @brief add a file directly below a node of this tree, as addFile does for the path
+   * of that node and the name, without looking every component of the path up again:
+   * for the many files of one directory
+   *
+   * @return the new node, or a null ptr if the node may be stale (the shared memory
+   * was replaced, or had to grow for this file): the caller then uses addFile
+   **/
+  template <typename T>
+  typename TreeT::NodePtrT addFileBelow(TreeT* parent, const std::string& name,
+                                        const T& data, TreeFlags flags = 0,
+                                        bool overwrite = true)
+  {
+    if (parent == nullptr || m_TreeMeta->outdated) {
+      return {};
+    }
+    try {
+      DecomposablePath dp(name);
+      auto node = addNode(parent, dp, data, overwrite, flags, allocator());
+      bumpTreeGeneration();
+      return node;
+    } catch (const bi::bad_alloc&) {
+      reassign();
+      return {};
+    }
+  }
+
   void getBuffer(void*& buffer, size_t& bufferSize) const
   {
     buffer     = m_SHM->get_address();
