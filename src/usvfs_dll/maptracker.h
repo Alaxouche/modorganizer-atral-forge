@@ -134,6 +134,21 @@ public:
 
   bool wasRerouted() const { return m_Rerouted; }
 
+  // Rerouted to where a file node of the tree links to. The directory flag cannot tell:
+  // usvfsVirtualLinkDirectoryStatic and usvfsVirtualLinkFile pass their overwrite flag
+  // where addFile takes the node flags, so every file they link has it. Directories are
+  // dummies, nodes without a link, or links that end with a separator.
+  bool reroutedToFile() const
+  {
+    if (!m_Rerouted || m_FileNode.get() == nullptr ||
+        m_FileNode->hasFlag(shared::FLAG_DUMMY)) {
+      return false;
+    }
+    const auto& target = m_FileNode->data().linkTarget;
+    return !target.empty() && target[target.size() - 1] != '\\' &&
+           target[target.size() - 1] != '/';
+  }
+
   bool newReroute() const { return m_NewReroute; }
 
   void insertMapping(const HookContext::Ptr& context, bool directory = false)
@@ -382,6 +397,29 @@ public:
     // winapi::wide::getFullPathName(inPath).first;
   }
 
+  // A drive-letter path that absolutePath and canonizePath give back as it is: no
+  // forward slash, no empty, "." or ".." component, no separator or dot at the end.
+  static bool isPlainDrivePath(std::wstring_view path)
+  {
+    if (path.size() < 4 || !iswalpha(path[0]) || path[1] != L':' || path[2] != L'\\' ||
+        path.back() == L'\\' || path.back() == L'.') {
+      return false;
+    }
+    size_t start = 3;
+    for (size_t i = 3; i <= path.size(); ++i) {
+      if (i == path.size() || path[i] == L'\\') {
+        const std::wstring_view part = path.substr(start, i - start);
+        if (part.empty() || part == L"." || part == L"..") {
+          return false;
+        }
+        start = i + 1;
+      } else if (path[i] == L'/') {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static fs::path canonizePath(const fs::path& inPath)
   {
     fs::path p = inPath.lexically_normal();
@@ -397,8 +435,18 @@ public:
     RerouteW result;
 
     if (interestingPath(inPath) && callContext.active()) {
-      const auto& lookupPath = canonizePath(absolutePath(inPath));
-      result.m_RealPath      = lookupPath.wstring();
+      // most paths are plain drive-letter paths: those need no boost path to be made
+      // canonical, nor converting each component to look them up in the tree
+      std::wstring_view raw = inPath;
+      if (shared::startswith(inPath, LR"(\\?\)") || shared::startswith(inPath, LR"(\??\)")) {
+        raw.remove_prefix(4);
+      }
+      const bool plain = isPlainDrivePath(raw);
+      if (plain) {
+        result.m_RealPath.assign(raw);
+      } else {
+        result.m_RealPath = canonizePath(absolutePath(inPath)).wstring();
+      }
 
       result.m_Buffer = k32DeleteTracker.lookup(result.m_RealPath);
       bool found      = !result.m_Buffer.empty();
@@ -410,7 +458,10 @@ public:
       } else {
         const RedirectionTreeContainer& table =
             inverse ? context->inverseTable() : context->redirectionTable();
-        result.m_FileNode = table->findNode(lookupPath);
+        result.m_FileNode =
+            plain ? table->findNodeUtf8(shared::string_cast<std::string>(
+                        result.m_RealPath, shared::CodePage::UTF8))
+                  : table->findNode(fs::path(result.m_RealPath));
 
         if (result.m_FileNode.get() && (!result.m_FileNode->data().linkTarget.empty() ||
                                         result.m_FileNode->isDirectory())) {
@@ -560,6 +611,18 @@ public:
       empty
     };
     Open open = Open::existing;
+
+    if (dwCreationDisposition == OPEN_EXISTING) {
+      // Opening what exists: the attributes below only decide anything for a
+      // directory. A path the tree does not know, or knows as a file, opens where the
+      // tree says without asking for them first, which costs a hooked call and a
+      // second lookup on every open.
+      m_reroute = RerouteW::create(context, callContext, lpFileName);
+      if (!m_reroute.wasRerouted() || m_reroute.reroutedToFile()) {
+        m_isDir = false;
+        return true;
+      }
+    }
 
     // Notice since we are calling our patched GetFileAttributesW here this will also
     // check virtualized paths

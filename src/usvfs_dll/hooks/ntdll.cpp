@@ -63,9 +63,10 @@ public:
   info_type lookup(handle_type handle) const
   {
     if (valid_handle(handle)) {
-      std::shared_lock<std::shared_mutex> lock(m_mutex);
-      auto find = m_map.find(handle);
-      if (find != m_map.end())
+      const Shard& s = shard(handle);
+      std::shared_lock<std::shared_mutex> lock(s.mutex);
+      auto find = s.map.find(handle);
+      if (find != s.map.end())
         return find->second;
     }
     return info_type();
@@ -75,16 +76,24 @@ public:
   {
     if (!valid_handle(handle))
       return;
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
-    m_map[handle] = info;
+    Shard& s = shard(handle);
+    std::unique_lock<std::shared_mutex> lock(s.mutex);
+    s.map[handle] = info;
   }
 
   void erase(handle_type handle)
   {
     if (!valid_handle(handle))
       return;
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
-    m_map.erase(handle);
+    Shard& s = shard(handle);
+    {
+      // most handles closed are not files: look before taking the lock to write
+      std::shared_lock<std::shared_mutex> lock(s.mutex);
+      if (s.map.find(handle) == s.map.end())
+        return;
+    }
+    std::unique_lock<std::shared_mutex> lock(s.mutex);
+    s.map.erase(handle);
   }
 
 private:
@@ -114,8 +123,24 @@ private:
     }
   }
 
-  mutable std::shared_mutex m_mutex;
-  std::unordered_map<handle_type, info_type> m_map;
+  // split in shards, so the threads that open and close files rarely wait on each other
+  struct Shard
+  {
+    mutable std::shared_mutex mutex;
+    std::unordered_map<handle_type, info_type> map;
+  };
+  static constexpr size_t ShardCount = 64;
+
+  Shard& shard(handle_type handle)
+  {
+    return m_shards[(reinterpret_cast<uintptr_t>(handle) >> 2) % ShardCount];
+  }
+  const Shard& shard(handle_type handle) const
+  {
+    return m_shards[(reinterpret_cast<uintptr_t>(handle) >> 2) % ShardCount];
+  }
+
+  Shard m_shards[ShardCount];
 };
 
 HandleTracker ntdllHandleTracker;
@@ -162,9 +187,11 @@ RedirectionInfo applyReroute(const usvfs::HookContext::ConstPtr& context,
 
   if (callContext.active()) {
     // see if the file exists in the redirection tree
-    std::string lookupPath = ush::string_cast<std::string>(
-        static_cast<LPCWSTR>(result.path) + 4, ush::CodePage::UTF8);
-    auto node = context->redirectionTable()->findNode(lookupPath.c_str());
+    LPCWSTR widePath       = static_cast<LPCWSTR>(result.path) + 4;
+    std::string lookupPath = ush::string_cast<std::string>(widePath, ush::CodePage::UTF8);
+    auto node = usvfs::RerouteW::isPlainDrivePath(widePath)
+                    ? context->redirectionTable()->findNodeUtf8(lookupPath)
+                    : context->redirectionTable()->findNode(lookupPath.c_str());
     // if so, replace the file name with the path to the mapped file
     if ((node.get() != nullptr) &&
         (!node->data().linkTarget.empty() || node->isDirectory())) {
@@ -275,22 +302,40 @@ bool isDiskPath(const UnicodeString& path)
   return iswalpha(p[0]) && p[1] == L':';
 }
 
-// notes a file the process opened: its path, for opens relative to it and for listing
-// it, and whether it may change what listings show
-void trackOpenedFile(HANDLE handle, POBJECT_ATTRIBUTES attributes, ACCESS_MASK access,
-                     ULONG disposition, ULONG options)
+// what an open hook worked out about the file it opened
+struct OpenInfo
 {
-  UnicodeString path = CreateUnicodeString(attributes);
-  if (!isDiskPath(path)) {
-    return;
-  }
-  ntdllHandleTracker.insert(handle, path);
+  UnicodeString path;  // as the caller named it
+  bool rerouted = false;
+};
 
+// Notes a file the process opened: its path, for the names hooks give back, for opens
+// relative to it and for listing it; and whether it may change what listings show. A
+// file that was not rerouted and cannot be a directory needs no path: the hooks that
+// look a handle up would find nothing to change for it.
+void trackOpenedFile(HANDLE handle, OpenInfo& info, POBJECT_ATTRIBUTES attributes,
+                     ACCESS_MASK access, ULONG disposition, ULONG options)
+{
   constexpr ACCESS_MASK changing = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA |
                                    FILE_WRITE_ATTRIBUTES | DELETE | GENERIC_WRITE |
                                    GENERIC_ALL | MAXIMUM_ALLOWED;
-  if ((access & changing) != 0 || disposition != FILE_OPEN ||
-      (options & FILE_DELETE_ON_CLOSE) != 0) {
+  const bool writable = (access & changing) != 0 || disposition != FILE_OPEN ||
+                        (options & FILE_DELETE_ON_CLOSE) != 0;
+  const bool needsPath = info.rerouted || (options & FILE_NON_DIRECTORY_FILE) == 0;
+  if (!writable && !needsPath) {
+    return;
+  }
+
+  if (info.path.size() == 0) {
+    info.path = CreateUnicodeString(attributes);
+  }
+  if (!isDiskPath(info.path)) {
+    return;
+  }
+  if (needsPath) {
+    ntdllHandleTracker.insert(handle, info.path);
+  }
+  if (writable) {
     usvfs::listing::noteWritableHandle(handle);
   }
 }
@@ -1192,7 +1237,7 @@ DLLEXPORT NTSTATUS WINAPI usvfs::hook_NtQueryInformationByName(
 NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
                                POBJECT_ATTRIBUTES ObjectAttributes,
                                PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess,
-                               ULONG OpenOptions)
+                               ULONG OpenOptions, OpenInfo& info)
 {
   using namespace usvfs;
 
@@ -1242,6 +1287,8 @@ NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
     RedirectionInfo redir = applyReroute(READ_CONTEXT(), callContext, fullName);
     unique_ptr_deleter<OBJECT_ATTRIBUTES> adjustedAttributes =
         makeObjectAttributes(redir, ObjectAttributes);
+    info.path     = fullName;
+    info.rerouted = redir.redirected;
 
     PRE_REALCALL
     res = ::NtOpenFile(FileHandle, DesiredAccess, adjustedAttributes.get(),
@@ -1276,10 +1323,12 @@ NTSTATUS WINAPI usvfs::hook_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAc
                                        PIO_STATUS_BLOCK IoStatusBlock,
                                        ULONG ShareAccess, ULONG OpenOptions)
 {
+  OpenInfo info;
   NTSTATUS res = ntdll_mess_NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes,
-                                       IoStatusBlock, ShareAccess, OpenOptions);
+                                       IoStatusBlock, ShareAccess, OpenOptions, info);
   if (res >= 0 && ObjectAttributes && FileHandle) {
-    trackOpenedFile(*FileHandle, ObjectAttributes, DesiredAccess, FILE_OPEN, OpenOptions);
+    trackOpenedFile(*FileHandle, info, ObjectAttributes, DesiredAccess, FILE_OPEN,
+                    OpenOptions);
   }
   return res;
 }
@@ -1289,7 +1338,8 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
                                  PIO_STATUS_BLOCK IoStatusBlock,
                                  PLARGE_INTEGER AllocationSize, ULONG FileAttributes,
                                  ULONG ShareAccess, ULONG CreateDisposition,
-                                 ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength)
+                                 ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength,
+                                 OpenInfo& info)
 {
   using namespace usvfs;
 
@@ -1382,6 +1432,8 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
     }
 
     RedirectionInfo redir = applyReroute(rerouter);
+    info.path             = inPath;
+    info.rerouted         = rerouter.wasRerouted();
 
     unique_ptr_deleter<OBJECT_ATTRIBUTES> adjustedAttributes =
         makeObjectAttributes(redir, ObjectAttributes);
@@ -1441,12 +1493,13 @@ NTSTATUS WINAPI usvfs::hook_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK Desired
                                          ULONG CreateDisposition, ULONG CreateOptions,
                                          PVOID EaBuffer, ULONG EaLength)
 {
+  OpenInfo info;
   NTSTATUS res = ntdll_mess_NtCreateFile(FileHandle, DesiredAccess, ObjectAttributes,
                                          IoStatusBlock, AllocationSize, FileAttributes,
                                          ShareAccess, CreateDisposition, CreateOptions,
-                                         EaBuffer, EaLength);
+                                         EaBuffer, EaLength, info);
   if (res >= 0 && ObjectAttributes && FileHandle) {
-    trackOpenedFile(*FileHandle, ObjectAttributes, DesiredAccess, CreateDisposition,
+    trackOpenedFile(*FileHandle, info, ObjectAttributes, DesiredAccess, CreateDisposition,
                     CreateOptions);
   }
   return res;

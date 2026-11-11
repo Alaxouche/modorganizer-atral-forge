@@ -343,6 +343,40 @@ public:
   }
 
   /**
+   * @brief find a node by a drive-letter path in UTF-8 ("C:\\a\\b"); the result is
+   * the one findNode gives for the same path, which skips separators and "."
+   * components, without converting each component of the path
+   * @return a pointer to the node or a null ptr
+   */
+  NodePtrT findNodeUtf8(std::string_view path) const
+  {
+    NodePtrT found;
+    const DirectoryTree* directory = this;
+    size_t pos                     = 0;
+    while (pos < path.size()) {
+      size_t end = path.find_first_of("\\/", pos);
+      if (end == std::string_view::npos) {
+        end = path.size();
+      }
+      const std::string_view part = path.substr(pos, end - pos);
+      pos                         = end + 1;
+      if (part.empty() || part == ".") {
+        continue;
+      }
+      if (directory == nullptr) {
+        return NodePtrT();
+      }
+      const auto iter = directory->m_Nodes.find(part);
+      if (iter == directory->m_Nodes.end()) {
+        return NodePtrT();
+      }
+      found     = iter->second;
+      directory = found.get().get();
+    }
+    return found;
+  }
+
+  /**
    * @brief visit the nodes along the specified path (in order) calling the visitor for
    * each
    * @param path the path to visit

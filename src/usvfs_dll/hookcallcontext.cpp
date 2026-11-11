@@ -28,13 +28,12 @@ namespace usvfs
 class HookStack
 {
 public:
+  // one per thread; a C++ thread_local rather than a boost::thread_specific_ptr, whose
+  // lookup every hook paid several times per call
   static HookStack& instance()
   {
-    PreserveGetLastError boostChangesGetLastError;
-    if (s_Instance.get() == nullptr) {
-      s_Instance.reset(new HookStack());
-    }
-    return *s_Instance.get();
+    thread_local HookStack stack;
+    return stack;
   }
 
   bool setGroup(MutExHookGroup group)
@@ -57,11 +56,9 @@ private:
   HookStack() {}
 
 private:
-  static boost::thread_specific_ptr<HookStack> s_Instance;
   std::bitset<static_cast<size_t>(MutExHookGroup::LAST)> m_ActiveGroups;
 };
 
-boost::thread_specific_ptr<HookStack> HookStack::s_Instance;
 
 HookCallContext::HookCallContext() : m_Active(true), m_Group(MutExHookGroup::NO_GROUP)
 {
