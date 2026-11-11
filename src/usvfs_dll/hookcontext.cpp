@@ -25,6 +25,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #include "usvfs.h"
 #include <shared_memory.h>
 #include <sharedparameters.h>
+#include <treegeneration.h>
 #include <usvfsparameters.h>
 #include <winapi.h>
 
@@ -77,6 +78,9 @@ HookContext::HookContext(const usvfsParameters& params, HMODULE module)
                               m_Parameters->currentSHMName(), userCount);
 
   s_Instance = this;
+
+  // the listing caches of the hooks check it to know the tree has not changed
+  usvfs::shared::attachTreeGeneration(params.instanceName);
 
   if (m_Tree.get() == nullptr) {
     USVFS_THROW_EXCEPTION(usage_error()
@@ -132,8 +136,7 @@ HookContext::ConstPtr HookContext::readAccess(const char*)
 {
   BOOST_ASSERT(s_Instance != nullptr);
 
-  // TODO: this should be a shared mutex!
-  s_Instance->m_Mutex.wait(200);
+  s_Instance->m_Mutex.lockShared();
   return ConstPtr(s_Instance, unlockShared);
 }
 
@@ -141,7 +144,7 @@ HookContext::Ptr HookContext::writeAccess(const char*)
 {
   BOOST_ASSERT(s_Instance != nullptr);
 
-  s_Instance->m_Mutex.wait(200);
+  s_Instance->m_Mutex.lockExclusive();
   return Ptr(s_Instance, unlock);
 }
 
@@ -306,12 +309,12 @@ std::vector<std::future<int>>& HookContext::delayed()
 
 void HookContext::unlock(HookContext* instance)
 {
-  instance->m_Mutex.signal();
+  instance->m_Mutex.unlockExclusive();
 }
 
 void HookContext::unlockShared(const HookContext* instance)
 {
-  instance->m_Mutex.signal();
+  instance->m_Mutex.unlockShared();
 }
 
 // deprecated

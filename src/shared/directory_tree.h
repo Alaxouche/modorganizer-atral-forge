@@ -24,6 +24,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #include "logging.h"
 #include "shared_memory.h"
 #include "stringutils.h"
+#include "treegeneration.h"
 #include "wildcard.h"
 
 // simplify unit tests by allowing access to private members
@@ -483,12 +484,20 @@ public:
    * @brief erase the leaf at the specified iterator
    * @return an iterator to the following file
    **/
-  file_iterator erase(file_iterator iter) { return m_Nodes.erase(iter); }
+  file_iterator erase(file_iterator iter)
+  {
+    bumpTreeGeneration();
+    return m_Nodes.erase(iter);
+  }
 
   /**
    * @brief clear all nodes
    */
-  void clear() { m_Nodes.clear(); }
+  void clear()
+  {
+    m_Nodes.clear();
+    bumpTreeGeneration();
+  }
 
   void removeFromTree()
   {

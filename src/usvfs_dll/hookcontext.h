@@ -22,7 +22,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 
 #include "dllimport.h"
 #include "redirectiontree.h"
-#include "semaphore.h"
+#include "contextlock.h"
 #include "tree_container.h"
 #include <directory_tree.h>
 #include <exceptionex.h>
@@ -167,8 +167,8 @@ private:
 
   HMODULE m_DLLModule;
 
-  //  mutable std::recursive_mutex m_Mutex;
-  mutable RecursiveBenaphore m_Mutex;
+  // shared for readers, exclusive for writers, see contextlock.h
+  mutable ContextLock m_Mutex;
 };
 
 }  // namespace usvfs

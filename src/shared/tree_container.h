@@ -2,6 +2,7 @@
 
 #include "directory_tree.h"
 #include "shared_memory.h"
+#include "treegeneration.h"
 
 namespace usvfs::shared
 {
@@ -147,7 +148,11 @@ public:
    */
   std::string shmName() const { return m_SHMName; }
 
-  void clear() { m_TreeMeta->tree->clear(); }
+  void clear()
+  {
+    m_TreeMeta->tree->clear();
+    bumpTreeGeneration();
+  }
 
   /**
    * @brief add a new file to the tree
@@ -167,7 +172,9 @@ public:
       DecomposablePath dp(name.string());
 
       try {
-        return addNode(m_TreeMeta->tree.get(), dp, data, overwrite, flags, allocator());
+        auto node = addNode(m_TreeMeta->tree.get(), dp, data, overwrite, flags, allocator());
+        bumpTreeGeneration();
+        return node;
       } catch (const bi::bad_alloc&) {
       }
 
@@ -193,8 +200,10 @@ public:
       DecomposablePath dp(name.string());
 
       try {
-        return addNode(m_TreeMeta->tree.get(), dp, data, overwrite,
-                       flags | FLAG_DIRECTORY, allocator());
+        auto node = addNode(m_TreeMeta->tree.get(), dp, data, overwrite,
+                            flags | FLAG_DIRECTORY, allocator());
+        bumpTreeGeneration();
+        return node;
       } catch (const bi::bad_alloc&) {
       }
 
