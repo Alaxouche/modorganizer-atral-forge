@@ -7,8 +7,10 @@
 // For each hook: calls made from outside any hook and their total time (what the hooked
 // program waits), time spent in the real calls of those, calls made from inside another
 // hook (kernel32 -> ntdll), and for the file hooks that report it: rerouted calls, failed
-// calls, and failures that are a missing file or folder outside the VFS (what a negative
-// answer from the tree could avoid).
+// calls, failures that are a missing file or folder outside the VFS, and calls answered
+// without asking the disk (missing.h). The outcome a hook made from inside another one
+// reports is counted for the outermost hook when that one reports none (the ANSI
+// attribute hooks, which leave the work to the ntdll ones).
 #include <atomic>
 #include <cstdint>
 
@@ -25,6 +27,7 @@ struct Slot
   std::atomic<uint64_t> rerouted{0};
   std::atomic<uint64_t> failed{0};
   std::atomic<uint64_t> missing{0};
+  std::atomic<uint64_t> answered{0};
 };
 
 extern bool g_enabled;
@@ -38,7 +41,8 @@ uint64_t now();
 class HookTimer
 {
 public:
-  explicit HookTimer(Slot* s)
+  // countCall false: a second block of the same hook call (HOOK_START_AGAIN)
+  explicit HookTimer(Slot* s, bool countCall = true) : m_countCall(countCall)
   {
     if (g_enabled) {
       begin(s);
@@ -61,6 +65,7 @@ private:
   Slot* m_previous  = nullptr;
   uint64_t m_start  = 0;
   bool m_outermost  = false;
+  bool m_countCall  = true;
 };
 
 // time of a real call made by the current hook (PRE_REALCALL / POST_REALCALL)
@@ -74,6 +79,8 @@ void realEnd(uint64_t start);
 void noteStatus(bool rerouted, long status);
 // outcome for a Win32 hook: rerouted, succeeded, Win32 error when it failed
 void noteWin32(bool rerouted, bool succeeded, unsigned long error);
+// the current call was answered without its real call
+void noteAnswered();
 
 // checks for the trigger file and starts the writer; called once hooks are installed
 void start(void* dllModule);

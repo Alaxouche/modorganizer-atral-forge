@@ -1,6 +1,7 @@
 #include "kernel32.h"
 #include "dirlisting.h"
 #include "ini_cache.h"
+#include "missing.h"
 #include "sharedids.h"
 
 #include "../hookcallcontext.h"
@@ -25,6 +26,37 @@ namespace usvfs
 MapTracker k32DeleteTracker;
 MapTracker k32FakeDirTracker;
 }  // namespace usvfs
+
+namespace
+{
+
+// For a path the tree does not have: the error the attribute hooks below end with,
+// known without asking the disk (see missing.h), or 0 when it must be asked. The disk
+// says the path is not found as its directory is missing; the hooks then make it
+// ERROR_FILE_NOT_FOUND when the parent is a directory of the tree whose source is a
+// directory, as Windows does when only the last component is missing.
+DWORD knownMissingError(const usvfs::HookCallContext& callContext,
+                        const std::wstring& canonicalPath)
+{
+  if (!callContext.active() || !usvfs::RerouteW::isPlainDrivePath(canonicalPath)) {
+    return 0;
+  }
+  const usvfs::missing::Known known = usvfs::missing::lookup(
+      usvfs::HookContext::readAccess(__FUNCTION__), canonicalPath);
+  if (!known.belowMissing) {
+    return 0;
+  }
+  // the parent is looked up again by the hooks, and a file or directory deleted
+  // through the VFS is rerouted to where it was
+  const size_t slash = canonicalPath.find_last_of(L'\\');
+  if (!usvfs::k32DeleteTracker.lookup(canonicalPath.substr(0, slash)).empty()) {
+    return 0;
+  }
+  return known.parentInTree && known.parentSourceIsDirectory ? ERROR_FILE_NOT_FOUND
+                                                             : ERROR_PATH_NOT_FOUND;
+}
+
+}  // namespace
 
 class CurrentDirectoryTracker
 {
@@ -370,7 +402,7 @@ BOOL WINAPI usvfs::hook_GetFileAttributesExA(LPCSTR lpFileName,
   }
   HOOK_END
 
-  HOOK_START
+  HOOK_START_AGAIN
   const std::wstring fileName = ush::string_cast<std::wstring>(lpFileName);
 
   PRE_REALCALL
@@ -398,6 +430,15 @@ BOOL WINAPI usvfs::hook_GetFileAttributesExW(LPCWSTR lpFileName,
 
   RerouteW reroute =
       RerouteW::create(READ_CONTEXT(), callContext, canonicalFile.c_str());
+
+  if (!reroute.wasRerouted()) {
+    if (const DWORD error = knownMissingError(callContext, canonicalFile.wstring())) {
+      callContext.updateLastError(error);
+      usvfs::stats::noteAnswered();
+      usvfs::stats::noteWin32(false, false, error);
+      return FALSE;
+    }
+  }
 
   PRE_REALCALL
   res = ::GetFileAttributesExW(reroute.fileName(), fInfoLevelId, lpFileInformation);
@@ -469,7 +510,7 @@ DWORD WINAPI usvfs::hook_GetFileAttributesA(LPCSTR lpFileName)
   }
   HOOK_END
 
-  HOOK_START
+  HOOK_START_AGAIN
   const std::wstring fileName = ush::string_cast<std::wstring>(lpFileName);
 
   PRE_REALCALL
@@ -495,6 +536,15 @@ DWORD WINAPI usvfs::hook_GetFileAttributesW(LPCWSTR lpFileName)
 
   RerouteW reroute =
       RerouteW::create(READ_CONTEXT(), callContext, canonicalFile.c_str());
+
+  if (!reroute.wasRerouted()) {
+    if (const DWORD error = knownMissingError(callContext, canonicalFile.wstring())) {
+      callContext.updateLastError(error);
+      usvfs::stats::noteAnswered();
+      usvfs::stats::noteWin32(false, false, error);
+      return INVALID_FILE_ATTRIBUTES;
+    }
+  }
 
   if (reroute.wasRerouted())
     PRE_REALCALL
@@ -635,7 +685,7 @@ BOOL WINAPI usvfs::hook_MoveFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileNam
   }
 
   HOOK_END
-  HOOK_START
+  HOOK_START_AGAIN
 
   const auto& existingFileName = ush::string_cast<std::wstring>(lpExistingFileName);
   const auto& newFileName      = ush::string_cast<std::wstring>(lpNewFileName);
@@ -765,7 +815,7 @@ BOOL WINAPI usvfs::hook_MoveFileExA(LPCSTR lpExistingFileName, LPCSTR lpNewFileN
   }
 
   HOOK_END
-  HOOK_START
+  HOOK_START_AGAIN
 
   const std::wstring existingFileName =
       ush::string_cast<std::wstring>(lpExistingFileName);
@@ -908,7 +958,7 @@ BOOL WINAPI usvfs::hook_MoveFileWithProgressA(LPCSTR lpExistingFileName,
   }
 
   HOOK_END
-  HOOK_START
+  HOOK_START_AGAIN
 
   const auto& existingFileName = ush::string_cast<std::wstring>(lpExistingFileName);
 
@@ -1512,12 +1562,43 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
   // NtQueryDirectoryFile for rerouted locations we need to check if the Directory path
   // has been routed instead of the full path.
   originalPath = RerouteW::canonizePath(RerouteW::absolutePath(lpFileName));
-  PRE_REALCALL
-  res = ::FindFirstFileExW(originalPath.c_str(), fInfoLevelId, lpFindFileData,
-                           fSearchOp, lpSearchFilter, dwAdditionalFlags);
-  POST_REALCALL
 
-  if (res == INVALID_HANDLE_VALUE) {
+  // A name without wildcards that the tree does not have, in a directory of the tree
+  // that is not on the disk: the search of the virtual directory finds what the source
+  // directory the tree reroutes it to has under that name, and failing that the search
+  // below looks there again. That search alone gives the same answer.
+  bool searched = false;
+  {
+    const std::wstring original = originalPath.wstring();
+    const size_t slash          = original.find_last_of(L'\\');
+    if (slash != std::wstring::npos &&
+        original.find_first_of(L"*?<>\"", slash) == std::wstring::npos &&
+        RerouteW::isPlainDrivePath(original) &&
+        k32DeleteTracker.lookup(original).empty() &&
+        k32DeleteTracker.lookup(original.substr(0, slash)).empty()) {
+      const usvfs::missing::Known known = usvfs::missing::lookup(READ_CONTEXT(), original);
+      if (known.parentInTree && known.parentSourceIsDirectory) {
+        finalPath = known.parentSource;
+        finalPath /= original.substr(slash + 1);
+        searched  = true;
+        usvfs::stats::noteAnswered();
+        PRE_REALCALL
+        usedRewrite = true;
+        res         = ::FindFirstFileExW(finalPath.c_str(), fInfoLevelId, lpFindFileData,
+                                         fSearchOp, lpSearchFilter, dwAdditionalFlags);
+        POST_REALCALL
+      }
+    }
+  }
+
+  if (!searched) {
+    PRE_REALCALL
+    res = ::FindFirstFileExW(originalPath.c_str(), fInfoLevelId, lpFindFileData,
+                             fSearchOp, lpSearchFilter, dwAdditionalFlags);
+    POST_REALCALL
+  }
+
+  if (!searched && res == INVALID_HANDLE_VALUE) {
     fs::path searchPath   = originalPath.filename();
     fs::path parentPath   = originalPath.parent_path();
     std::wstring findPath = parentPath.wstring();

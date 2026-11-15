@@ -629,9 +629,21 @@ namespace
     // tree; for its own entries the directory is what the create hook would open by its
     // own path: the directory itself where it really exists (the game's data folder),
     // the same source otherwise.
+    //
+    // A name without wildcards that the tree has: what the directory itself has under
+    // that name is left out for the tree's entry, so the directory need not be read. A
+    // pattern with a tilde is read as before, as it can match the 8.3 alias of another
+    // name.
+    bool exactInTree = false;
+    if (!entries.empty() && fileName != nullptr && fileName->Buffer != nullptr &&
+        fileName->Length > 0) {
+      const std::wstring_view pattern(fileName->Buffer, fileName->Length / sizeof(wchar_t));
+      exactInTree = pattern.find_first_of(L"*?<>\"~") == std::wstring_view::npos;
+    }
+
     HANDLE realHandle = fileHandle;
     HANDLE ownHandle  = INVALID_HANDLE_VALUE;
-    if (hasSearchPath) {
+    if (hasSearchPath && !exactInTree) {
       FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
       const DWORD attributes = GetFileAttributesW(dirPath.c_str());
       if (attributes != INVALID_FILE_ATTRIBUTES &&
@@ -646,23 +658,25 @@ namespace
     }
 
     // the source of a mod directory has files the tree leaves out
-    readAll(realHandle, fileInformationClass, fileName, restart, layout,
-            [&](const std::byte* record, size_t size) {
-              const std::wstring_view name = recordName(record, layout);
-              if (fromMod && name != L"." && name != L"..") {
-                const bool directory =
-                    layout.attributesOffset >= 0 &&
-                    (readULong(record + layout.attributesOffset) &
-                     FILE_ATTRIBUTE_DIRECTORY) != 0;
-                if (isSkipped(name, directory, skipSuffixes, skipDirectories)) {
+    if (!exactInTree) {
+      readAll(realHandle, fileInformationClass, fileName, restart, layout,
+              [&](const std::byte* record, size_t size) {
+                const std::wstring_view name = recordName(record, layout);
+                if (fromMod && name != L"." && name != L"..") {
+                  const bool directory =
+                      layout.attributesOffset >= 0 &&
+                      (readULong(record + layout.attributesOffset) &
+                       FILE_ATTRIBUTE_DIRECTORY) != 0;
+                  if (isSkipped(name, directory, skipSuffixes, skipDirectories)) {
+                    return;
+                  }
+                }
+                if (!taken.insert(upper(name)).second) {
                   return;
                 }
-              }
-              if (!taken.insert(upper(name)).second) {
-                return;
-              }
-              listing->add(record, size);
-            });
+                listing->add(record, size);
+              });
+    }
     if (ownHandle != INVALID_HANDLE_VALUE) {
       FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
       ::NtClose(ownHandle);
@@ -768,6 +782,11 @@ void noteWritableHandle(HANDLE handle)
 void noteChange()
 {
   ++g_Changes;
+}
+
+uint64_t changeCount()
+{
+  return g_Changes.load();
 }
 
 void forgetHandle(HANDLE handle)

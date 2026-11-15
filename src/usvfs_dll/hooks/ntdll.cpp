@@ -21,6 +21,7 @@
 
 #include "dirlisting.h"
 #include "file_information_utils.h"
+#include "missing.h"
 #include "sharedids.h"
 
 namespace ulog = usvfs::log;
@@ -234,6 +235,24 @@ RedirectionInfo applyReroute(const usvfs::CreateRerouter& rerouter)
   }
 
   return result;
+}
+
+// Whether the disk would answer STATUS_OBJECT_PATH_NOT_FOUND for a path the tree does
+// not have, without asking it (see missing.h). Only for a full path: a name relative to
+// a directory handle is looked up by the disk in that directory.
+bool knownBelowMissing(const usvfs::HookCallContext& callContext,
+                       POBJECT_ATTRIBUTES objectAttributes, const UnicodeString& inPath)
+{
+  if (!callContext.active() || objectAttributes == nullptr ||
+      objectAttributes->RootDirectory != nullptr) {
+    return false;
+  }
+  const LPCWSTR path = static_cast<LPCWSTR>(inPath);
+  if (path == nullptr) {
+    return false;
+  }
+  return usvfs::missing::lookupNt(usvfs::HookContext::readAccess(__FUNCTION__), path)
+      .belowMissing;
 }
 
 struct FindCreateTarget
@@ -1570,6 +1589,11 @@ NTSTATUS WINAPI usvfs::hook_NtQueryAttributesFile(
   UnicodeString inPath = CreateUnicodeString(ObjectAttributes);
 
   RedirectionInfo redir = applyReroute(READ_CONTEXT(), callContext, inPath);
+  if (!redir.redirected && knownBelowMissing(callContext, ObjectAttributes, inPath)) {
+    usvfs::stats::noteAnswered();
+    usvfs::stats::noteStatus(false, STATUS_OBJECT_PATH_NOT_FOUND);
+    return STATUS_OBJECT_PATH_NOT_FOUND;
+  }
   unique_ptr_deleter<OBJECT_ATTRIBUTES> adjustedAttributes =
       makeObjectAttributes(redir, ObjectAttributes);
 
@@ -1611,6 +1635,11 @@ NTSTATUS WINAPI usvfs::hook_NtQueryFullAttributesFile(
   }
 
   RedirectionInfo redir = applyReroute(READ_CONTEXT(), callContext, inPath);
+  if (!redir.redirected && knownBelowMissing(callContext, ObjectAttributes, inPath)) {
+    usvfs::stats::noteAnswered();
+    usvfs::stats::noteStatus(false, STATUS_OBJECT_PATH_NOT_FOUND);
+    return STATUS_OBJECT_PATH_NOT_FOUND;
+  }
   unique_ptr_deleter<OBJECT_ATTRIBUTES> adjustedAttributes =
       makeObjectAttributes(redir, ObjectAttributes);
 

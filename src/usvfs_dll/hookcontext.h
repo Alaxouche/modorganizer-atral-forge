@@ -209,6 +209,14 @@ private:
     static usvfs::stats::Slot* const usvfsStatsSlot = usvfs::stats::slot(__FUNCTION__); \
     usvfs::stats::HookTimer usvfsStatsTimer(usvfsStatsSlot);
 
+// a second block of a hook, after a HOOK_END that let its group go: its time adds to the
+// same call instead of counting another one
+#define HOOK_START_AGAIN                                                               \
+  try {                                                                                \
+    HookCallContext callContext;                                                       \
+    static usvfs::stats::Slot* const usvfsStatsSlot = usvfs::stats::slot(__FUNCTION__); \
+    usvfs::stats::HookTimer usvfsStatsTimer(usvfsStatsSlot, false);
+
 #define HOOK_END                                                                       \
   }                                                                                    \
   catch (const std::exception& e)                                                      \

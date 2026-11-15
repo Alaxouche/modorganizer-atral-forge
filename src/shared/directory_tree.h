@@ -377,6 +377,40 @@ public:
   }
 
   /**
+   * @brief for a drive-letter path in UTF-8 that findNodeUtf8 does not find: the
+   * deepest node on the path, and where in the path its first missing component
+   * starts
+   * @return a null ptr when the path is found, or when not even its first component
+   * is in the tree
+   */
+  NodePtrT findDeepestUtf8(std::string_view path, size_t& missingStart) const
+  {
+    NodePtrT found;
+    const DirectoryTree* directory = this;
+    size_t pos                     = 0;
+    while (pos < path.size()) {
+      size_t end = path.find_first_of("\\/", pos);
+      if (end == std::string_view::npos) {
+        end = path.size();
+      }
+      const std::string_view part = path.substr(pos, end - pos);
+      const size_t start          = pos;
+      pos                         = end + 1;
+      if (part.empty() || part == ".") {
+        continue;
+      }
+      const auto iter = directory->m_Nodes.find(part);
+      if (iter == directory->m_Nodes.end()) {
+        missingStart = start;
+        return found;
+      }
+      found     = iter->second;
+      directory = found.get().get();
+    }
+    return NodePtrT();
+  }
+
+  /**
    * @brief visit the nodes along the specified path (in order) calling the visitor for
    * each
    * @param path the path to visit

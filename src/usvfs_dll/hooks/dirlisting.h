@@ -2,6 +2,7 @@
 
 #include <ntdll_declarations.h>
 
+#include <cstdint>
 #include <string>
 
 // Listings of the directories of the virtual file system.
@@ -25,6 +26,9 @@ void noteWritableHandle(HANDLE handle);
 
 // any other change to files made by this process
 void noteChange();
+
+// raised by each change above: what was worked out from the disk before may be stale
+uint64_t changeCount();
 
 // everything kept for a handle that is being closed
 void forgetHandle(HANDLE handle);

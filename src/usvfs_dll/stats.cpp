@@ -23,8 +23,46 @@ size_t g_used = 0;
 SRWLOCK g_registerLock = SRWLOCK_INIT;
 
 thread_local Slot* t_current = nullptr;
+thread_local Slot* t_outer   = nullptr;
 thread_local int t_depth     = 0;
 thread_local bool t_writer   = false;
+
+// the outcome of the outermost hook of the thread, or failing that the last one a hook
+// inside it reported
+struct Outcome
+{
+  bool set      = false;
+  bool rerouted = false;
+  bool failed   = false;
+  bool missing  = false;
+};
+thread_local Outcome t_outerOutcome;
+thread_local Outcome t_innerOutcome;
+
+void apply(Slot* s, const Outcome& o)
+{
+  if (o.rerouted) {
+    ++s->rerouted;
+  }
+  if (o.failed) {
+    ++s->failed;
+  }
+  if (o.missing) {
+    ++s->missing;
+  }
+}
+
+void note(const Outcome& o)
+{
+  if (!g_enabled || t_current == nullptr || t_depth == 0) {
+    return;
+  }
+  if (t_depth == 1) {
+    t_outerOutcome = o;
+  } else {
+    t_innerOutcome = o;
+  }
+}
 
 uint64_t g_frequency = 1;
 uint64_t g_started   = 0;
@@ -64,7 +102,7 @@ void write()
   struct Row
   {
     const Slot* slot;
-    uint64_t calls, ticks, real, nested, rerouted, failed, missing;
+    uint64_t calls, ticks, real, nested, rerouted, failed, missing, answered;
   };
   std::vector<Row> rows;
   for (size_t i = 0; i < used; ++i) {
@@ -72,8 +110,15 @@ void write()
     if (s.name == nullptr) {
       continue;
     }
-    Row r{&s,          s.calls.load(),    s.ticks.load(),  s.realTicks.load(),
-          s.nested.load(), s.rerouted.load(), s.failed.load(), s.missing.load()};
+    Row r{&s,
+          s.calls.load(),
+          s.ticks.load(),
+          s.realTicks.load(),
+          s.nested.load(),
+          s.rerouted.load(),
+          s.failed.load(),
+          s.missing.load(),
+          s.answered.load()};
     if (r.calls + r.nested > 0) {
       rows.push_back(r);
     }
@@ -89,7 +134,7 @@ void write()
                 "time = what the program waited in the hook (outermost hooks only), real = of which in the real "
                 "call\n\n%-48s %10s %12s %12s %9s %10s %10s %10s %10s\n",
                 elapsed, g_snapshot, "hook", "calls", "time ms", "real ms", "us/call", "nested", "rerouted",
-                "failed", "missing");
+                "failed", "missing", "answered");
   text += line;
   uint64_t totalTicks = 0;
   for (const auto& r : rows) {
@@ -159,7 +204,10 @@ void HookTimer::begin(Slot* s)
   t_current   = s;
   m_outermost = t_depth++ == 0;
   if (m_outermost) {
-    m_start = now();
+    t_outer        = s;
+    t_outerOutcome = Outcome();
+    t_innerOutcome = Outcome();
+    m_start        = now();
   }
 }
 
@@ -167,8 +215,12 @@ void HookTimer::end()
 {
   if (m_outermost) {
     m_slot->ticks += now() - m_start;
-    ++m_slot->calls;
-  } else {
+    if (m_countCall) {
+      ++m_slot->calls;
+    }
+    apply(m_slot, t_outerOutcome.set ? t_outerOutcome : t_innerOutcome);
+    t_outer = nullptr;
+  } else if (m_countCall) {
     ++m_slot->nested;
   }
   --t_depth;
@@ -184,35 +236,29 @@ void realEnd(uint64_t start)
 
 void noteStatus(bool rerouted, long status)
 {
-  Slot* s = t_current;
-  if (!g_enabled || s == nullptr || t_depth != 1) {
-    return;
-  }
-  if (rerouted) {
-    ++s->rerouted;
-  }
-  if (status < 0) {
-    ++s->failed;
-    if (!rerouted && isMissing(status)) {
-      ++s->missing;
-    }
-  }
+  Outcome o;
+  o.set      = true;
+  o.rerouted = rerouted;
+  o.failed   = status < 0;
+  o.missing  = status < 0 && !rerouted && isMissing(status);
+  note(o);
 }
 
 void noteWin32(bool rerouted, bool succeeded, unsigned long error)
 {
-  Slot* s = t_current;
-  if (!g_enabled || s == nullptr || t_depth != 1) {
-    return;
-  }
-  if (rerouted) {
-    ++s->rerouted;
-  }
-  if (!succeeded) {
-    ++s->failed;
-    if (!rerouted && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
-      ++s->missing;
-    }
+  Outcome o;
+  o.set      = true;
+  o.rerouted = rerouted;
+  o.failed   = !succeeded;
+  o.missing  = !succeeded && !rerouted &&
+              (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
+  note(o);
+}
+
+void noteAnswered()
+{
+  if (g_enabled && t_outer != nullptr) {
+    ++t_outer->answered;
   }
 }
 

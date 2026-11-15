@@ -53,9 +53,28 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    `usvfs_stats.enable` next to `usvfs_x64.dll` (the MO2 folder), every hooked process
    writes every 5 s, in `<MO2>\logs\usvfs-stats\`, `<exe>-<pid>.txt` (per hook: calls,
    time the program waited, of which in the real call, calls made from inside another
-   hook, rerouted, failed, and failures that are a missing path outside the VFS) and
-   `<exe>-<pid>.csv` (the same, cumulative, per snapshot). Without the file nothing is
-   counted or written; with it, a hook costs about 2 µs more.
+   hook, rerouted, failed, failures that are a missing path outside the VFS, and calls
+   answered by item 8) and `<exe>-<pid>.csv` (the same, cumulative, per snapshot).
+   Without the file nothing is counted or written; with it, a hook costs about 2 µs
+   more.
+8. **Files that are in no mod, answered from the tree.** A game asks for many files
+   that no mod has (a texture variant, a loose file before its archive). The path is
+   not in the tree, so the hooks asked the disk for it at its own path, below a folder
+   that exists only in the VFS (no `textures` folder in the game's real Data folder),
+   and the disk said "path not found"; for `GetFileAttributes(Ex)` the hooks then asked
+   the disk about the parent folder too, to turn that into "file not found" as Windows
+   does when only the last name is missing. That folder is now checked on the disk once
+   and the answer given without a system call: `NtQueryAttributesFile`,
+   `NtQueryFullAttributesFile`, `GetFileAttributesW` and `GetFileAttributesExW` (and the
+   ANSI ones over them) return the same status and error as before. A search for one
+   such name (`FindFirstFileEx` without wildcards) goes straight to the one folder that
+   can have it instead of building a listing of the virtual folder first, and a search
+   for one name the tree has no longer reads the folder's own entries, which the tree's
+   entry replaces. What is known of a folder is kept while the process has changed no
+   file, the tree has not changed and `USVFS_MISSING_TTL_MS` (30 s by default, `0`
+   turns this off) has not passed. Names that end in a space or a dot, or hold
+   wildcards or a stream, and paths given relative to a directory handle, go to the
+   disk as before.
 
 ## Measured
 
@@ -72,8 +91,21 @@ A copy of a 3,600-mod Skyrim list (310,000 files in Data) through the VFS, witho
 | open and close one mapped file | 80.7 µs | 58.3 µs |
 | read one INI key | 110 µs | 10 µs |
 
+Paths that are in no mod (20,882 names a mesh patcher looks for, 3 rounds, through
+`misscheck`), forge.2 then forge.3:
+
+| | forge.2 | forge.3 |
+|---|---|---|
+| `GetFileAttributesExW` | 70 µs | 12 µs |
+| `GetFileAttributesW` | 68 µs | 4.7 µs |
+| `NtQueryFullAttributesFile` | 34 µs | 3.5 µs |
+| `FindFirstFileExW` one name | 188 µs | 60 µs |
+
 A full listing of Data, with every size, attribute and time, and a dump of the whole
 tree are byte for byte the same as the official build's. The official test suite passes.
+Every attribute and search call on 49,612 paths (in mods, in no mod, real files of
+Data, folders, wildcards, 8.3 forms, streams, trailing dots and spaces, `.` and `..`)
+answers byte for byte as forge.2 did.
 
 ## Build
 
