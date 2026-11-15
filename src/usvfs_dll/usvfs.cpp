@@ -22,6 +22,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #include "hookmanager.h"
 #include "loghelpers.h"
 #include "redirectiontree.h"
+#include "stats.h"
 #include "usvfs_version.h"
 #include "usvfsparametersprivate.h"
 #include <inject.h>
@@ -435,6 +436,9 @@ void __cdecl InitHooks(LPVOID parameters, size_t)
     spdlog::get("usvfs")->info("inithooks in process {0} successful",
                                ::GetCurrentProcessId());
 
+    // hook counters, only with usvfs_stats.enable next to this DLL
+    usvfs::stats::start(dllModule);
+
   } catch (const std::exception& e) {
     spdlog::get("usvfs")->debug("failed to initialise hooks: {0}", e.what());
   }
@@ -477,6 +481,9 @@ void WINAPI usvfsDisconnectVFS()
   }
 
   spdlog::get("usvfs")->debug("remove from process {}", GetCurrentProcessId());
+
+  // last counters before the process ends (ExitProcess and NtTerminateProcess come here)
+  usvfs::stats::flush();
 
   if (manager != nullptr) {
     delete manager;

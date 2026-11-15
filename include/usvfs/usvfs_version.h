@@ -5,7 +5,7 @@
 #define USVFS_VERSION_BUILD 7
 #define USVFS_VERSION_REVISION 2
 
-#define USVFS_BUILD_STRING "-atral-forge.1"
+#define USVFS_BUILD_STRING "-atral-forge.2"
 #define USVFS_BUILD_WSTRING L"-atral-forge.1"
 
 #ifndef USVFS_STRINGIFY

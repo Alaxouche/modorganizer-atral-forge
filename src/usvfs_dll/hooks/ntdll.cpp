@@ -1301,6 +1301,7 @@ NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
     res = ::NtOpenFile(FileHandle, DesiredAccess, adjustedAttributes.get(),
                        IoStatusBlock, ShareAccess, OpenOptions);
     POST_REALCALL
+    usvfs::stats::noteStatus(redir.redirected, res);
     if (SUCCEEDED(res) && storePath) {
       // store the original search path for use during iteration
       usvfs::listing::rememberSearchPath(*FileHandle, static_cast<LPCWSTR>(fullName));
@@ -1450,6 +1451,7 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
                          IoStatusBlock, AllocationSize, FileAttributes, ShareAccess,
                          CreateDisposition, CreateOptions, EaBuffer, EaLength);
     POST_REALCALL
+    usvfs::stats::noteStatus(rerouter.wasRerouted(), res);
     rerouter.updateResult(callContext, res == STATUS_SUCCESS);
 
     if (res == STATUS_SUCCESS) {
@@ -1485,6 +1487,7 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
                          AllocationSize, FileAttributes, ShareAccess, CreateDisposition,
                          CreateOptions, EaBuffer, EaLength);
     POST_REALCALL
+    usvfs::stats::noteStatus(false, res);
   }
 
   HOOK_END
@@ -1573,6 +1576,7 @@ NTSTATUS WINAPI usvfs::hook_NtQueryAttributesFile(
   PRE_REALCALL
   res = ::NtQueryAttributesFile(adjustedAttributes.get(), FileInformation);
   POST_REALCALL
+  usvfs::stats::noteStatus(redir.redirected, res);
 
   if (redir.redirected) {
     LOG_CALL()
@@ -1613,6 +1617,7 @@ NTSTATUS WINAPI usvfs::hook_NtQueryFullAttributesFile(
   PRE_REALCALL
   res = ::NtQueryFullAttributesFile(adjustedAttributes.get(), FileInformation);
   POST_REALCALL
+  usvfs::stats::noteStatus(redir.redirected, res);
 
   if (redir.redirected) {
     LOG_CALL()

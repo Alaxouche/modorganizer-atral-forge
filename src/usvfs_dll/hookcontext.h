@@ -23,6 +23,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #include "dllimport.h"
 #include "redirectiontree.h"
 #include "contextlock.h"
+#include "stats.h"
 #include "tree_container.h"
 #include <directory_tree.h>
 #include <exceptionex.h>
@@ -195,13 +196,18 @@ private:
 #define READ_CONTEXT() HookContext::readAccess(__MYFUNC__)
 #define WRITE_CONTEXT() HookContext::writeAccess(__MYFUNC__)
 
+// every hook gets a counter slot named after its function (see stats.h, off by default)
 #define HOOK_START_GROUP(group)                                                        \
   try {                                                                                \
-    HookCallContext callContext(group);
+    HookCallContext callContext(group);                                                \
+    static usvfs::stats::Slot* const usvfsStatsSlot = usvfs::stats::slot(__FUNCTION__); \
+    usvfs::stats::HookTimer usvfsStatsTimer(usvfsStatsSlot);
 
 #define HOOK_START                                                                     \
   try {                                                                                \
-    HookCallContext callContext;
+    HookCallContext callContext;                                                       \
+    static usvfs::stats::Slot* const usvfsStatsSlot = usvfs::stats::slot(__FUNCTION__); \
+    usvfs::stats::HookTimer usvfsStatsTimer(usvfsStatsSlot);
 
 #define HOOK_END                                                                       \
   }                                                                                    \
@@ -220,5 +226,9 @@ private:
     logExtInfo(e);                                                                     \
   }
 
-#define PRE_REALCALL callContext.restoreLastError();
-#define POST_REALCALL callContext.updateLastError();
+#define PRE_REALCALL                                                                   \
+  callContext.restoreLastError();                                                      \
+  const uint64_t usvfsRealStart = usvfs::stats::realBegin();
+#define POST_REALCALL                                                                  \
+  usvfs::stats::realEnd(usvfsRealStart);                                               \
+  callContext.updateLastError();

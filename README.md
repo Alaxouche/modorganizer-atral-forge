@@ -49,6 +49,13 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
      8.3 names were made up through `GetShortPathNameW`, which is slow there. Virtual
      entries carry no 8.3 name on any system: the name was the alias of the source
      directory.
+7. **Hook counters (diagnostic, off by default).** With an empty file
+   `usvfs_stats.enable` next to `usvfs_x64.dll` (the MO2 folder), every hooked process
+   writes every 5 s, in `<MO2>\logs\usvfs-stats\`, `<exe>-<pid>.txt` (per hook: calls,
+   time the program waited, of which in the real call, calls made from inside another
+   hook, rerouted, failed, and failures that are a missing path outside the VFS) and
+   `<exe>-<pid>.csv` (the same, cumulative, per snapshot). Without the file nothing is
+   counted or written; with it, a hook costs about 2 µs more.
 
 ## Measured
 

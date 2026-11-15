@@ -433,6 +433,7 @@ BOOL WINAPI usvfs::hook_GetFileAttributesExW(LPCWSTR lpFileName,
   }
   if (fixedError != originalError)
     callContext.updateLastError(fixedError);
+  usvfs::stats::noteWin32(reroute.wasRerouted(), res != FALSE, fixedError);
 
   if (reroute.wasRerouted() || fixedError != originalError) {
     DWORD resAttrib;
@@ -530,6 +531,7 @@ DWORD WINAPI usvfs::hook_GetFileAttributesW(LPCWSTR lpFileName)
   }
   if (fixedError != originalError)
     callContext.updateLastError(fixedError);
+  usvfs::stats::noteWin32(reroute.wasRerouted(), res != INVALID_FILE_ATTRIBUTES, fixedError);
 
   if (reroute.wasRerouted() || fixedError != originalError) {
     LOG_CALL()

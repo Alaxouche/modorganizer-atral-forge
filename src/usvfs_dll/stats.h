@@ -1,0 +1,83 @@
+#pragma once
+// Per-hook counters, off unless the file usvfs_stats.enable sits next to usvfs_x64.dll /
+// usvfs_x86.dll (the MO2 folder). When on, a hooked process writes every 5 s, below
+// <that folder>\logs\usvfs-stats\, <exe>-<pid>.txt (totals per hook) and <exe>-<pid>.csv
+// (cumulative values per hook and per snapshot, to tell launch from save load).
+//
+// For each hook: calls made from outside any hook and their total time (what the hooked
+// program waits), time spent in the real calls of those, calls made from inside another
+// hook (kernel32 -> ntdll), and for the file hooks that report it: rerouted calls, failed
+// calls, and failures that are a missing file or folder outside the VFS (what a negative
+// answer from the tree could avoid).
+#include <atomic>
+#include <cstdint>
+
+namespace usvfs::stats
+{
+
+struct Slot
+{
+  const char* name = nullptr;
+  std::atomic<uint64_t> calls{0};
+  std::atomic<uint64_t> ticks{0};
+  std::atomic<uint64_t> realTicks{0};
+  std::atomic<uint64_t> nested{0};
+  std::atomic<uint64_t> rerouted{0};
+  std::atomic<uint64_t> failed{0};
+  std::atomic<uint64_t> missing{0};
+};
+
+extern bool g_enabled;
+
+// the slot of a hook, by function name; never null (an overflow slot past the table size)
+Slot* slot(const char* name);
+
+uint64_t now();
+
+// times one hook call; only the outermost hook of a thread counts time
+class HookTimer
+{
+public:
+  explicit HookTimer(Slot* s)
+  {
+    if (g_enabled) {
+      begin(s);
+    }
+  }
+  ~HookTimer()
+  {
+    if (m_slot != nullptr) {
+      end();
+    }
+  }
+  HookTimer(const HookTimer&)            = delete;
+  HookTimer& operator=(const HookTimer&) = delete;
+
+private:
+  void begin(Slot* s);
+  void end();
+
+  Slot* m_slot      = nullptr;
+  Slot* m_previous  = nullptr;
+  uint64_t m_start  = 0;
+  bool m_outermost  = false;
+};
+
+// time of a real call made by the current hook (PRE_REALCALL / POST_REALCALL)
+inline uint64_t realBegin()
+{
+  return g_enabled ? now() : 0;
+}
+void realEnd(uint64_t start);
+
+// outcome of the current hook's call: rerouted, NTSTATUS of the result
+void noteStatus(bool rerouted, long status);
+// outcome for a Win32 hook: rerouted, succeeded, Win32 error when it failed
+void noteWin32(bool rerouted, bool succeeded, unsigned long error);
+
+// checks for the trigger file and starts the writer; called once hooks are installed
+void start(void* dllModule);
+// writes the files now (process exit)
+void flush();
+
+}  // namespace usvfs::stats
