@@ -1571,7 +1571,10 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
   // We need to do some trickery here, since we only want to use the hooked
   // NtQueryDirectoryFile for rerouted locations we need to check if the Directory path
   // has been routed instead of the full path.
-  originalPath = RerouteW::canonizePath(RerouteW::absolutePath(lpFileName));
+  {
+    USVFS_PHASE(canonPhase, "fff.canonize");
+    originalPath = RerouteW::canonizePath(RerouteW::absolutePath(lpFileName));
+  }
 
   // A name without wildcards that the tree does not have, in a directory of the tree
   // that is not on the disk: the search of the virtual directory finds what the source

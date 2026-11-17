@@ -57,8 +57,9 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    answered by item 8), `<exe>-<pid>.csv` (the same, cumulative, per snapshot) and,
    every minute and at exit, `<exe>-<pid>.paths.tsv`: for the file hooks, the calls
    and time per path, with how each call ended and, when item 8 could not answer it,
-   why. Without the file nothing is counted or written; with it, a hook costs a few µs
-   more.
+   why. The `.txt` also gives the time of the calls made from inside another hook, and
+   `phase:` rows time parts of the listing code. Without the file nothing is counted or
+   written; with it, a hook costs a few µs more.
 8. **Files that are in no mod, answered from the tree.** A game asks for many files
    that no mod has (a texture variant, a loose file before its archive). The path is
    not in the tree, so the hooks asked the disk for it at its own path, below a folder
@@ -87,6 +88,13 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    name is now looked up directly, with the folders whose names begin it, which the
    official matching also searches; a folder holding names that begin with a dot, or a
    name past ASCII, is matched as before.
+10. **A mod folder read once per listing.** A search of a folder that comes from a mod
+    opens the mod's folder, which the listing then read again for the entries of the
+    tree; those are now taken from the first read when the open handle is that folder
+    (checked with the file system). A folder below one already known to be missing from
+    the disk is not asked for again, and the folder is found in the tree without boost.
+    An animation framework that walks its 7,000 folders at start lists each in 160 µs
+    instead of 240 µs.
 
 ## Measured
 

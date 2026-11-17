@@ -42,6 +42,7 @@ namespace
   {
     bool missing;             // its own path is not on the disk
     bool sourceIsDirectory;   // the directory it is rerouted to is
+    bool sourceChecked;       // sourceIsDirectory was asked
     uint64_t changes;
     LONG64 generation;
     ULONGLONG time;
@@ -104,6 +105,7 @@ namespace
     ULONG attributes = 0;
     result.missing   = isMissingStatus(diskAttributes(path, attributes));
     if (result.missing && source != nullptr) {
+      result.sourceChecked     = true;
       result.sourceIsDirectory = diskAttributes(*source, attributes) >= 0 &&
                                  (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     }
@@ -122,7 +124,8 @@ namespace
       std::shared_lock lock(g_Mutex);
       const auto iter = g_Checked.find(key);
       if (iter != g_Checked.end() && iter->second.changes == changes &&
-          iter->second.generation == generation && now - iter->second.time <= ttl) {
+          iter->second.generation == generation && now - iter->second.time <= ttl &&
+          (source == nullptr || !iter->second.missing || iter->second.sourceChecked)) {
         return iter->second;
       }
     }
@@ -233,6 +236,31 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
     known.parentSource            = std::move(source);
   }
   return known;
+}
+
+bool directoryAbsent(std::wstring_view plainPath)
+{
+  const ULONGLONG ttl = keepFor();
+  // a directory opened to be searched is named with a backslash at the end
+  while (plainPath.size() > 3 && plainPath.back() == L'\\') {
+    plainPath.remove_suffix(1);
+  }
+  if (ttl == 0 || !RerouteW::isPlainDrivePath(plainPath)) {
+    return false;
+  }
+  // from the folder below the drive down: the first that is missing settles it
+  for (size_t end = plainPath.find(L'\\', 3);; end = plainPath.find(L'\\', end + 1)) {
+    const std::wstring prefix(plainPath.substr(0, end));
+    if (prefix.size() <= 3) {
+      return false;
+    }
+    if (checked(prefix, nullptr, ttl).missing) {
+      return true;
+    }
+    if (end == std::wstring_view::npos) {
+      return false;
+    }
+  }
 }
 
 Known lookupNt(const HookContext::ConstPtr& context, std::wstring_view ntPath)

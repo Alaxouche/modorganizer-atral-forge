@@ -41,4 +41,9 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath);
 // the same for an NT path ("\??\C:\a\b"); other forms are not looked up
 Known lookupNt(const HookContext::ConstPtr& context, std::wstring_view ntPath);
 
+// Whether a plain drive-letter directory path is known not to be on the disk: it, or a
+// directory above it, was checked missing (checked here when not known), as above.
+// False when not known or the answers are off.
+bool directoryAbsent(std::wstring_view plainPath);
+
 }  // namespace usvfs::missing

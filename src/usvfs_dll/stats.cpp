@@ -208,7 +208,7 @@ void write(bool withPaths)
   struct Row
   {
     const Slot* slot;
-    uint64_t calls, ticks, real, nested, rerouted, failed, missing, answered;
+    uint64_t calls, ticks, real, nested, rerouted, failed, missing, answered, nestedTicks;
   };
   std::vector<Row> rows;
   for (size_t i = 0; i < used; ++i) {
@@ -224,7 +224,8 @@ void write(bool withPaths)
           s.rerouted.load(),
           s.failed.load(),
           s.missing.load(),
-          s.answered.load()};
+          s.answered.load(),
+          s.nestedTicks.load()};
     if (r.calls + r.nested > 0) {
       rows.push_back(r);
     }
@@ -238,17 +239,21 @@ void write(bool withPaths)
   std::snprintf(line, sizeof(line),
                 "usvfs hook counters, %.1f s after the hooks were installed, snapshot %u\n"
                 "time = what the program waited in the hook (outermost hooks only), real = of which in the real "
-                "call\n\n%-48s %10s %12s %12s %9s %10s %10s %10s %10s %10s\n",
-                elapsed, g_snapshot, "hook", "calls", "time ms", "real ms", "us/call", "nested", "rerouted",
-                "failed", "missing", "answered");
+                "call, nested ms = time of the calls made from inside another hook; phase: rows are "
+                "parts of hooks\n\n%-48s %10s %12s %12s %9s %10s %12s %10s %10s %10s %10s\n",
+                elapsed, g_snapshot, "hook", "calls", "time ms", "real ms", "us/call", "nested", "nested ms",
+                "rerouted", "failed", "missing", "answered");
   text += line;
   uint64_t totalTicks = 0;
   for (const auto& r : rows) {
-    totalTicks += r.ticks;
-    std::snprintf(line, sizeof(line), "%-48s %10llu %12.1f %12.1f %9.2f %10llu %10llu %10llu %10llu %10llu\n",
+    if (std::strncmp(r.slot->name, "phase:", 6) != 0) {
+      totalTicks += r.ticks;
+    }
+    std::snprintf(line, sizeof(line),
+                  "%-48s %10llu %12.1f %12.1f %9.2f %10llu %12.1f %10llu %10llu %10llu %10llu\n",
                   r.slot->name, r.calls, micros(r.ticks) / 1000, micros(r.real) / 1000,
-                  r.calls ? micros(r.ticks) / r.calls : 0.0, r.nested, r.rerouted, r.failed, r.missing,
-                  r.answered);
+                  r.calls ? micros(r.ticks) / r.calls : 0.0, r.nested, micros(r.nestedTicks) / 1000,
+                  r.rerouted, r.failed, r.missing, r.answered);
     text += line;
   }
   std::snprintf(line, sizeof(line), "\ntotal time in hooks: %.1f ms\n", micros(totalTicks) / 1000);
@@ -257,12 +262,13 @@ void write(bool withPaths)
 
   std::string csv;
   if (g_snapshot == 0) {
-    csv += "snapshot,elapsed_s,hook,calls,time_us,real_us,nested,rerouted,failed,missing,answered\n";
+    csv += "snapshot,elapsed_s,hook,calls,time_us,real_us,nested,rerouted,failed,missing,answered,"
+           "nested_us\n";
   }
   for (const auto& r : rows) {
-    std::snprintf(line, sizeof(line), "%u,%.1f,%s,%llu,%.0f,%.0f,%llu,%llu,%llu,%llu,%llu\n", g_snapshot,
+    std::snprintf(line, sizeof(line), "%u,%.1f,%s,%llu,%.0f,%.0f,%llu,%llu,%llu,%llu,%llu,%.0f\n", g_snapshot,
                   elapsed, r.slot->name, r.calls, micros(r.ticks), micros(r.real), r.nested, r.rerouted,
-                  r.failed, r.missing, r.answered);
+                  r.failed, r.missing, r.answered, micros(r.nestedTicks));
     csv += line;
   }
   writeFile(g_base + L".csv", csv, true);
@@ -320,8 +326,8 @@ void HookTimer::begin(Slot* s)
     t_pathSet      = false;
     t_answered     = false;
     t_reason       = nullptr;
-    m_start        = now();
   }
+  m_start = now();
 }
 
 void HookTimer::end()
@@ -339,8 +345,11 @@ void HookTimer::end()
       t_pathSet = false;
     }
     t_outer = nullptr;
-  } else if (m_countCall) {
-    ++m_slot->nested;
+  } else {
+    m_slot->nestedTicks += now() - m_start;
+    if (m_countCall) {
+      ++m_slot->nested;
+    }
   }
   --t_depth;
   t_current = m_previous;

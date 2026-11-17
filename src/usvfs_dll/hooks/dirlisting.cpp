@@ -23,6 +23,8 @@
 
 #include "../hookcallcontext.h"
 #include "../hookcontext.h"
+#include "missing.h"
+#include "../stats.h"
 
 namespace ush = usvfs::shared;
 
@@ -352,6 +354,63 @@ namespace
     std::unordered_map<std::wstring, std::vector<size_t>> wanted;
   };
 
+  // whether an open directory handle is the directory at this path (C:\a\b): the file
+  // system gives the path of the handle without its drive
+  bool sameDirectory(HANDLE handle, const std::wstring& path)
+  {
+    if (path.size() < 3 || path[1] != L':' || path[2] != L'\\') {
+      return false;
+    }
+    alignas(ULONG) std::byte buffer[sizeof(ULONG) + 2048 * sizeof(wchar_t)];
+    IO_STATUS_BLOCK iosb{};
+    NTSTATUS status;
+    {
+      FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
+      status = ::NtQueryInformationFile(handle, &iosb, buffer, sizeof(buffer),
+                                        FileNameInformation);
+    }
+    if (status != STATUS_SUCCESS) {
+      return false;
+    }
+    const ULONG length = readULong(buffer);
+    if (length > sizeof(buffer) - sizeof(ULONG)) {
+      return false;
+    }
+    std::wstring_view name(reinterpret_cast<const wchar_t*>(buffer + sizeof(ULONG)),
+                           length / sizeof(wchar_t));
+    while (name.size() > 1 && name.back() == L'\\') {
+      name.remove_suffix(1);
+    }
+    const std::wstring_view expected = std::wstring_view(path).substr(2);
+    return name.size() == expected.size() &&
+           _wcsnicmp(name.data(), expected.data(), name.size()) == 0;
+  }
+
+  // the record of an entry, from the record of its file as its source directory lists it
+  void fillEntry(VirtualEntry& entry, const std::byte* record, const Layout& layout)
+  {
+    if (entry.record) {
+      return;
+    }
+    // the fixed part as read, then the name it has in the listed directory
+    std::vector<std::byte> out(layout.nameOffset + entry.name.size() * sizeof(wchar_t));
+    std::memcpy(out.data(), record, layout.nameOffset);
+    std::memcpy(out.data() + layout.nameOffset, entry.name.data(),
+                entry.name.size() * sizeof(wchar_t));
+    writeULong(out.data() + layout.nameLengthOffset,
+               static_cast<ULONG>(entry.name.size() * sizeof(wchar_t)));
+    // An 8.3 name is an alias the file system made for the source directory, and
+    // nothing in the listed one: keep it out. Listings without one are what NTFS gives
+    // for files that have none, and making one up through GetShortPathNameW is slow,
+    // under Wine most of all.
+    if (layout.shortLengthOffset >= 0) {
+      std::memset(out.data() + layout.shortLengthOffset, 0,
+                  layout.shortNameOffset - layout.shortLengthOffset + 12 * sizeof(wchar_t));
+    }
+    writeULong(out.data(), 0);
+    entry.record = std::move(out);
+  }
+
   // reads one source directory and fills the records of the entries wanted from it
   void readSource(const SourceDirectory& source, std::vector<VirtualEntry>& entries,
                   FILE_INFORMATION_CLASS fileInformationClass, const Layout& layout)
@@ -385,30 +444,7 @@ namespace
                 return;
               }
               for (const size_t index : iter->second) {
-                VirtualEntry& entry = entries[index];
-                if (entry.record) {
-                  continue;
-                }
-                // the fixed part as read, then the name it has in the listed directory
-                std::vector<std::byte> out(layout.nameOffset +
-                                           entry.name.size() * sizeof(wchar_t));
-                std::memcpy(out.data(), record, layout.nameOffset);
-                std::memcpy(out.data() + layout.nameOffset, entry.name.data(),
-                            entry.name.size() * sizeof(wchar_t));
-                writeULong(out.data() + layout.nameLengthOffset,
-                           static_cast<ULONG>(entry.name.size() * sizeof(wchar_t)));
-                // An 8.3 name is an alias the file system made for the source
-                // directory, and nothing in the listed one: keep it out. Listings
-                // without one are what NTFS gives for files that have none, and
-                // making one up through GetShortPathNameW is slow, under Wine most of
-                // all.
-                if (layout.shortLengthOffset >= 0) {
-                  std::memset(out.data() + layout.shortLengthOffset, 0,
-                              layout.shortNameOffset - layout.shortLengthOffset +
-                                  12 * sizeof(wchar_t));
-                }
-                writeULong(out.data(), 0);
-                entry.record = std::move(out);
+                fillEntry(entries[index], record, layout);
               }
             });
 
@@ -565,12 +601,21 @@ namespace
   {
     std::vector<VirtualEntry> entries;
     bool fromMod = false;
+    std::wstring ownSource;  // the source directory of a directory of a mod
     std::vector<std::wstring> skipSuffixes, skipDirectories;
 
     {
       const auto context = usvfs::HookContext::readAccess(__FUNCTION__);
-      const auto node    = context->redirectionTable()->findNode(
-          boost::filesystem::path(treePath(dirPath)));
+      USVFS_PHASE(treePhase, "list.tree");
+      // a drive-letter path is looked up without boost (findNodeUtf8 finds the same node)
+      const std::wstring lookupPath = treePath(dirPath);
+      const bool plain = lookupPath.size() >= 3 && iswalpha(lookupPath[0]) &&
+                         lookupPath[1] == L':' && lookupPath[2] == L'\\' &&
+                         lookupPath.find(L"..") == std::wstring::npos;
+      const auto node =
+          plain ? context->redirectionTable()->findNodeUtf8(ush::string_cast<std::string>(
+                      lookupPath.c_str(), ush::CodePage::UTF8, lookupPath.size()))
+                : context->redirectionTable()->findNode(boost::filesystem::path(lookupPath));
       if (node.get() == nullptr) {
         return nullptr;
       }
@@ -578,6 +623,14 @@ namespace
       // a directory of a mod rather than of the game: its own entries come from the
       // source the tree links it to
       fromMod = !node->hasFlag(ush::FLAG_DUMMY) && !node->data().linkTarget.empty();
+      if (fromMod) {
+        ownSource = ush::string_cast<std::wstring>(node->data().linkTarget.c_str(),
+                                                   ush::CodePage::UTF8);
+        std::replace(ownSource.begin(), ownSource.end(), L'/', L'\\');
+        while (ownSource.size() > 3 && ownSource.back() == L'\\') {
+          ownSource.pop_back();
+        }
+      }
 
       for (const auto& subNode : node->find(treePattern(fileName))) {
         if ((subNode->data().linkTarget.length() == 0 && !subNode->isDirectory()) ||
@@ -643,7 +696,15 @@ namespace
 
     HANDLE realHandle = fileHandle;
     HANDLE ownHandle  = INVALID_HANDLE_VALUE;
+    // A directory below one the disk does not have (missing.h) is not on the disk
+    // either: no need to ask.
+    bool absent = false;
     if (hasSearchPath && !exactInTree) {
+      USVFS_PHASE(absentPhase, "list.absent");
+      absent = usvfs::missing::directoryAbsent(treePath(dirPath));
+    }
+    if (hasSearchPath && !exactInTree && !absent) {
+      USVFS_PHASE(attrPhase, "list.attr");
       FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
       const DWORD attributes = GetFileAttributesW(dirPath.c_str());
       if (attributes != INVALID_FILE_ATTRIBUTES &&
@@ -657,8 +718,28 @@ namespace
       }
     }
 
+    // The handle of a directory of a mod has the source directory of the tree open, and
+    // most of the entries of the tree come from there: they are taken from this read
+    // instead of reading that directory again. The handle is checked to be that
+    // directory.
+    std::unordered_map<std::wstring, std::vector<size_t>> ownWanted;
+    bool same = false;
+    if (fromMod && !exactInTree && realHandle == fileHandle && !entries.empty()) {
+      USVFS_PHASE(samePhase, "list.samedir");
+      same = sameDirectory(fileHandle, ownSource);
+    }
+    if (same) {
+      const std::wstring ownKey = upper(ownSource);
+      for (size_t i = 0; i < entries.size(); ++i) {
+        if (upper(entries[i].sourceDir) == ownKey) {
+          ownWanted[upper(entries[i].sourceName)].push_back(i);
+        }
+      }
+    }
+
     // the source of a mod directory has files the tree leaves out
     if (!exactInTree) {
+      USVFS_PHASE(ownPhase, "list.own");
       readAll(realHandle, fileInformationClass, fileName, restart, layout,
               [&](const std::byte* record, size_t size) {
                 const std::wstring_view name = recordName(record, layout);
@@ -671,7 +752,16 @@ namespace
                     return;
                   }
                 }
-                if (!taken.insert(upper(name)).second) {
+                const std::wstring key = upper(name);
+                if (!taken.insert(key).second) {
+                  if (!ownWanted.empty()) {
+                    const auto iter = ownWanted.find(key);
+                    if (iter != ownWanted.end()) {
+                      for (const size_t index : iter->second) {
+                        fillEntry(entries[index], record, layout);
+                      }
+                    }
+                  }
                   return;
                 }
                 listing->add(record, size);
@@ -687,6 +777,10 @@ namespace
     {
       std::unordered_map<std::wstring, size_t> byPath;
       for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].record) {
+          // read with the directory itself
+          continue;
+        }
         const std::wstring key = upper(entries[i].sourceDir);
         auto [iter, inserted]  = byPath.try_emplace(key, sources.size());
         if (inserted) {
@@ -698,6 +792,7 @@ namespace
 
     {
       FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
+      USVFS_PHASE(sourcesPhase, "list.sources");
       readSources(sources, entries, fileInformationClass, layout);
     }
 
@@ -846,6 +941,7 @@ bool query(HANDLE fileHandle, const std::wstring& dirPath, bool hasSearchPath,
     } else {
       const uint64_t changes   = g_Changes.load();
       const LONG64 generation  = ush::treeGeneration();
+      USVFS_PHASE(makePhase, "list.make");
       state->listing = makeListing(fileHandle, dirPath, hasSearchPath,
                                    fileInformationClass, *layout, fileName, restartScan);
       if (useKept) {

@@ -28,6 +28,7 @@ struct Slot
   std::atomic<uint64_t> failed{0};
   std::atomic<uint64_t> missing{0};
   std::atomic<uint64_t> answered{0};
+  std::atomic<uint64_t> nestedTicks{0};
 };
 
 extern bool g_enabled;
@@ -67,6 +68,31 @@ private:
   bool m_outermost  = false;
   bool m_countCall  = true;
 };
+
+// times a part of a hook, as a row of its own named "phase:..." (not in the total)
+class Phase
+{
+public:
+  explicit Phase(Slot* s) : m_slot(g_enabled ? s : nullptr), m_start(m_slot ? now() : 0) {}
+  ~Phase()
+  {
+    if (m_slot != nullptr) {
+      m_slot->ticks += now() - m_start;
+      ++m_slot->calls;
+    }
+  }
+  Phase(const Phase&)            = delete;
+  Phase& operator=(const Phase&) = delete;
+
+private:
+  Slot* m_slot;
+  uint64_t m_start;
+};
+
+// times the rest of the enclosing block as the phase row "phase:<name>"
+#define USVFS_PHASE(var, name)                                                          \
+  static usvfs::stats::Slot* const var##Slot = usvfs::stats::slot("phase:" name);       \
+  usvfs::stats::Phase var(var##Slot)
 
 // time of a real call made by the current hook (PRE_REALCALL / POST_REALCALL)
 inline uint64_t realBegin()
