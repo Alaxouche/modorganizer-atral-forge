@@ -74,7 +74,11 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    for one name the tree has no longer reads the folder's own entries, which the tree's
    entry replaces. What is known of a folder is kept while the process has changed no
    file, the tree has not changed and `USVFS_MISSING_TTL_MS` (30 s by default, `0`
-   turns this off) has not passed. Names that end in a space or a dot, or hold
+   turns this off) has not passed. The same answer is given under a folder of the tree
+   that is on the disk when the next name is on neither and more names follow: the game
+   asks for `Interface\...`, `meshes\...` or `SKSE\...` in its own folder before its
+   data folder, and its own folder has none of them; that folder is checked on the disk
+   once in the same way. Names that end in a space or a dot, or hold
    wildcards or a stream, and paths given relative to a directory handle, go to the
    disk as before.
 9. **One name looked up, not every name compared.** The tree matched a search pattern
@@ -108,6 +112,11 @@ Paths that are in no mod (20,882 names a mesh patcher looks for, 3 rounds, throu
 | `GetFileAttributesW` | 68 µs | 4.7 µs |
 | `NtQueryFullAttributesFile` | 34 µs | 3.5 µs |
 | `FindFirstFileExW` one name | 188 µs | 60 µs |
+
+Paths a game asked for in its own folder before its data folder (56,991 names below
+folders the game folder does not have, 3 rounds), forge.5 then forge.6:
+`GetFileAttributesExA` 23.7 µs then 5.6 µs, `NtQueryFullAttributesFile` 18.5 µs then
+3.8 µs.
 
 All 49,612 paths of the check below (in mods, in no mod, folders, patterns), one round,
 forge.3 then forge.5: `FindFirstFileExW` 157 µs then 84 µs.

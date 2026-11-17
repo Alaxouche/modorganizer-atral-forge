@@ -97,16 +97,47 @@ namespace
     return true;
   }
 
-  Checked check(const std::wstring& path, const std::wstring& source)
+  // source null: a path the tree does not have, whose source is not asked
+  Checked check(const std::wstring& path, const std::wstring* source)
   {
     Checked result{};
     ULONG attributes = 0;
     result.missing   = isMissingStatus(diskAttributes(path, attributes));
-    if (result.missing) {
-      result.sourceIsDirectory = diskAttributes(source, attributes) >= 0 &&
+    if (result.missing && source != nullptr) {
+      result.sourceIsDirectory = diskAttributes(*source, attributes) >= 0 &&
                                  (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     }
     return result;
+  }
+
+  // what the disk says of a path, asked again once the process has changed a file, the
+  // tree has changed or the time to keep it has passed
+  Checked checked(const std::wstring& path, const std::wstring* source, ULONGLONG ttl)
+  {
+    const std::wstring key  = ush::to_upper(std::wstring(path));
+    const uint64_t changes  = usvfs::listing::changeCount();
+    const LONG64 generation = ush::treeGeneration();
+    const ULONGLONG now     = GetTickCount64();
+    {
+      std::shared_lock lock(g_Mutex);
+      const auto iter = g_Checked.find(key);
+      if (iter != g_Checked.end() && iter->second.changes == changes &&
+          iter->second.generation == generation && now - iter->second.time <= ttl) {
+        return iter->second;
+      }
+    }
+    Checked fresh    = check(path, source);
+    fresh.changes    = changes;
+    fresh.generation = generation;
+    fresh.time       = now;
+    {
+      std::unique_lock lock(g_Mutex);
+      if (g_Checked.size() >= 16384) {
+        g_Checked.clear();
+      }
+      g_Checked[key] = fresh;
+    }
+    return fresh;
   }
 
 }  // namespace
@@ -178,42 +209,27 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
     source = directory;
   }
 
-  const std::wstring key        = ush::to_upper(std::wstring(directory));
-  const uint64_t changes        = usvfs::listing::changeCount();
-  const LONG64 generation       = ush::treeGeneration();
-  const ULONGLONG now           = GetTickCount64();
-  std::optional<Checked> cached;
-  {
-    std::shared_lock lock(g_Mutex);
-    const auto iter = g_Checked.find(key);
-    if (iter != g_Checked.end() && iter->second.changes == changes &&
-        iter->second.generation == generation && now - iter->second.time <= ttl) {
-      cached = iter->second;
-    }
-  }
-  if (!cached) {
-    Checked fresh    = check(directory, source);
-    fresh.changes    = changes;
-    fresh.generation = generation;
-    fresh.time       = now;
-    {
-      std::unique_lock lock(g_Mutex);
-      if (g_Checked.size() >= 16384) {
-        g_Checked.clear();
-      }
-      g_Checked[key] = fresh;
-    }
-    cached = fresh;
-  }
+  const Checked found = checked(directory, &source, ttl);
 
-  if (!cached->missing) {
+  if (!found.missing) {
+    // The directory is on the disk, so the disk is asked for the path under it. When
+    // the first name below it is not on the disk either and more names follow, the
+    // path is below a missing folder there too (the game's own folder asked for
+    // Interface\..., which only its data folder has).
+    if (components >= 2) {
+      const std::wstring below = directory + L'\\' + rest.substr(0, rest.find(L'\\'));
+      if (checked(below, nullptr, ttl).missing) {
+        known.belowMissing = true;
+        return known;
+      }
+    }
     usvfs::stats::noteReason("dir-on-disk");
     return known;
   }
   known.belowMissing = true;
   if (components == 1) {
     known.parentInTree            = true;
-    known.parentSourceIsDirectory = cached->sourceIsDirectory;
+    known.parentSourceIsDirectory = found.sourceIsDirectory;
     known.parentSource            = std::move(source);
   }
   return known;

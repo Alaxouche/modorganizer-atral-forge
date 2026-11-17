@@ -11,17 +11,19 @@
 // its archive. When the path is not in the tree, the hooks ask the disk for it at its
 // own path, which fails because the directory that holds it exists only in the VFS (no
 // "textures" folder in the game's real Data folder). The answer is known without asking:
-// the disk says "path not found" for anything below a directory it does not have. That
-// directory is checked on the disk once, then remembered while the process has changed
-// no file, the tree of the instance has not changed and USVFS_MISSING_TTL_MS (30 s by
-// default, 0 turns this off) has not passed.
+// the disk says "path not found" for anything below a directory it does not have. The
+// same holds under a directory of the tree that is on the disk, when the first name
+// below it is in neither and more names follow (the game asks for Interface\... in its
+// own folder before its data folder). Such a directory is checked on the disk once, then
+// remembered while the process has changed no file, the tree of the instance has not
+// changed and USVFS_MISSING_TTL_MS (30 s by default, 0 turns this off) has not passed.
 namespace usvfs::missing
 {
 
 struct Known
 {
-  // the path is below a directory of the tree that is not on the disk: the disk answers
-  // STATUS_OBJECT_PATH_NOT_FOUND for it
+  // the path is below a directory that is not on the disk (one of the tree, or the
+  // first name below one that is on it): the disk answers STATUS_OBJECT_PATH_NOT_FOUND
   bool belowMissing = false;
   // and that directory is the path's parent
   bool parentInTree = false;

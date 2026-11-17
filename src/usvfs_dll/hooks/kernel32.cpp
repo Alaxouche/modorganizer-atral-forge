@@ -1294,6 +1294,10 @@ DLLEXPORT BOOL WINAPI usvfs::hook_CreateDirectoryW(
 
   if (res && reroute.newReroute())
     reroute.insertMapping(WRITE_CONTEXT(), true);
+  if (res) {
+    // a folder the missing-path answers (missing.h) may have known as absent
+    usvfs::listing::noteChange();
+  }
 
   if (reroute.wasRerouted())
     LOG_CALL()
