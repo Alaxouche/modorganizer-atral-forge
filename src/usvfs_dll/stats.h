@@ -89,6 +89,16 @@ private:
   uint64_t m_start;
 };
 
+// counts one event as a call of the row "count:<name>"
+#define USVFS_COUNT(name)                                                               \
+  do {                                                                                  \
+    if (usvfs::stats::g_enabled) {                                                      \
+      static usvfs::stats::Slot* const usvfsCountSlot =                                 \
+          usvfs::stats::slot("count:" name);                                            \
+      ++usvfsCountSlot->calls;                                                          \
+    }                                                                                   \
+  } while (false)
+
 // times the rest of the enclosing block as the phase row "phase:<name>"
 #define USVFS_PHASE(var, name)                                                          \
   static usvfs::stats::Slot* const var##Slot = usvfs::stats::slot("phase:" name);       \

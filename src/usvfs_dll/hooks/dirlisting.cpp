@@ -871,11 +871,14 @@ bool searchPath(HANDLE handle, std::wstring& path)
 void noteWritableHandle(HANDLE handle)
 {
   g_Writable.put(handle, true);
+  USVFS_COUNT("changes.opened");
+  usvfs::stats::noteReason("opened-writable");
   ++g_Changes;
 }
 
 void noteChange()
 {
+  USVFS_COUNT("changes.noted");
   ++g_Changes;
 }
 
@@ -890,6 +893,7 @@ void forgetHandle(HANDLE handle)
   g_States.erase(handle);
   if (g_Writable.erase(handle)) {
     // what was written shows in listings from now on
+    USVFS_COUNT("changes.closed");
     ++g_Changes;
   }
 }
@@ -937,6 +941,7 @@ bool query(HANDLE fileHandle, const std::wstring& dirPath, bool hasSearchPath,
     }
 
     if (kept) {
+      USVFS_COUNT("listing.kept");
       state->listing = *kept;
     } else {
       const uint64_t changes   = g_Changes.load();

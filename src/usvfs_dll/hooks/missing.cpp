@@ -123,9 +123,18 @@ namespace
     {
       std::shared_lock lock(g_Mutex);
       const auto iter = g_Checked.find(key);
-      if (iter != g_Checked.end() && iter->second.changes == changes &&
-          iter->second.generation == generation && now - iter->second.time <= ttl &&
-          (source == nullptr || !iter->second.missing || iter->second.sourceChecked)) {
+      if (iter == g_Checked.end()) {
+        USVFS_COUNT("missing.new");
+      } else if (iter->second.changes != changes) {
+        USVFS_COUNT("missing.changed");
+      } else if (iter->second.generation != generation) {
+        USVFS_COUNT("missing.tree");
+      } else if (now - iter->second.time > ttl) {
+        USVFS_COUNT("missing.expired");
+      } else if (source != nullptr && iter->second.missing && !iter->second.sourceChecked) {
+        USVFS_COUNT("missing.nosource");
+      } else {
+        USVFS_COUNT("missing.hit");
         return iter->second;
       }
     }
@@ -136,6 +145,7 @@ namespace
     {
       std::unique_lock lock(g_Mutex);
       if (g_Checked.size() >= 16384) {
+        USVFS_COUNT("missing.cleared");
         g_Checked.clear();
       }
       g_Checked[key] = fresh;
