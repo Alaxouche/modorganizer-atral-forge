@@ -436,11 +436,14 @@ private:
     QString categories;
     std::set<std::pair<int, int>> installedFileIDs;
     std::map<QString, std::map<QString, QVariant>> pluginSettings;
+    // the names in the [INI Tweaks] array, which getIniTweaks() turns into paths
+    std::vector<QString> iniTweaks;
 
     bool operator==(const MetaData&) const = default;
   };
 
   static MetaData readMetaData(const QString& metaPath);
+  static std::vector<QString> readIniTweakNames(QSettings& metaFile);
   void applyMetaData(const MetaData& meta);
 
   struct MetaCache;

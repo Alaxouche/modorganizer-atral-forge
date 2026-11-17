@@ -166,7 +166,21 @@ ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)
   }
   metaFile.endGroup();
 
+  meta.iniTweaks = readIniTweakNames(metaFile);
+
   return meta;
+}
+
+std::vector<QString> ModInfoRegular::readIniTweakNames(QSettings& metaFile)
+{
+  std::vector<QString> names;
+  const int numTweaks = metaFile.beginReadArray("INI Tweaks");
+  for (int i = 0; i < numTweaks; ++i) {
+    metaFile.setArrayIndex(i);
+    names.push_back(metaFile.value("name").toString());
+  }
+  metaFile.endArray();
+  return names;
 }
 
 void ModInfoRegular::applyMetaData(const MetaData& meta)
@@ -1040,27 +1054,49 @@ void ModInfoRegular::addInstalledFile(int modId, int fileId)
   m_MetaInfoChanged = true;
 }
 
+// Every launch rebuilds the profile's initweaks.ini from the tweaks of all the active
+// mods. The names come from the meta.ini cache (readMeta()) while the file keeps the
+// write time and size it had when read, rather than from a parse of every meta.ini.
 std::vector<QString> ModInfoRegular::getIniTweaks() const
 {
-  QString metaFileName = absolutePath().append("/meta.ini");
-  QSettings metaFile(metaFileName, QSettings::IniFormat);
+  static const bool verify = qEnvironmentVariableIsSet("MO2_VERIFY_META_CACHE");
 
-  std::vector<QString> result;
+  const QString metaFileName = absolutePath() + "/meta.ini";
 
-  int numTweaks = metaFile.beginReadArray("INI Tweaks");
+  std::optional<std::vector<QString>> names;
+  WIN32_FILE_ATTRIBUTE_DATA attributes;
+  if (GetFileAttributesExW(metaFileName.toStdWString().c_str(), GetFileExInfoStandard,
+                           &attributes)) {
+    MetaCache& cache = metaCache();
+    QMutexLocker lock(&cache.mutex);
+    const auto cached = cache.entries.find(metaFileName);
+    if (cached != cache.entries.end() && cached->second.matches(attributes)) {
+      names = cached->second.data.iniTweaks;
+    }
+  }
 
-  if (numTweaks != 0) {
-    log::debug("{} active ini tweaks in {}", numTweaks,
+  if (names && verify) {
+    QSettings metaFile(metaFileName, QSettings::IniFormat);
+    if (readIniTweakNames(metaFile) != *names) {
+      log::error("meta cache: ini tweaks of {} are stale", metaFileName);
+    }
+  }
+
+  if (!names) {
+    QSettings metaFile(metaFileName, QSettings::IniFormat);
+    names = readIniTweakNames(metaFile);
+  }
+
+  if (!names->empty()) {
+    log::debug("{} active ini tweaks in {}", names->size(),
                QDir::toNativeSeparators(metaFileName));
   }
 
-  for (int i = 0; i < numTweaks; ++i) {
-    metaFile.setArrayIndex(i);
-    QString filename =
-        absolutePath().append("/INI Tweaks/").append(metaFile.value("name").toString());
-    result.push_back(filename);
+  std::vector<QString> result;
+  result.reserve(names->size());
+  for (const QString& name : *names) {
+    result.push_back(absolutePath().append("/INI Tweaks/").append(name));
   }
-  metaFile.endArray();
   return result;
 }
 
