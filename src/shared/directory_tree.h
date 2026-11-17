@@ -658,8 +658,53 @@ public:
     }
   }
 
+  // a pattern of plain ASCII characters, without wildcards or separators
+  static bool plainAsciiPattern(const std::string& pattern)
+  {
+    for (const char c : pattern) {
+      const auto u = static_cast<unsigned char>(c);
+      if (u < 32 || u >= 128 || c == '*' || c == '?' || c == '<' || c == '>' ||
+          c == '\\' || c == '/') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // a child whose name begins with a dot, which the match below skips
+  bool hasDotNames() const
+  {
+    const auto iter = m_Nodes.lower_bound(std::string_view("."));
+    return iter != m_Nodes.end() && !iter->first.empty() && iter->first[0] == '.';
+  }
+
   void findLocal(std::vector<NodePtrT>& output, const std::string& pattern) const
   {
+    // Without wildcards a name matches when it equals the start of the pattern, case
+    // aside (for ASCII characters the match and the order of the children fold case
+    // alike): all of it, and the child is found, or a part, and the rest is looked for
+    // below that child. So the children of these names are all there is to look at,
+    // unless a name begins with a dot, which the match skips; an empty pattern matches
+    // none.
+    if (plainAsciiPattern(pattern) && !hasDotNames()) {
+      for (size_t length = 1; length < pattern.size(); ++length) {
+        const auto iter = m_Nodes.find(std::string_view(pattern.data(), length));
+        if (iter != m_Nodes.end() && iter->second->isDirectory()) {
+          iter->second->findLocal(output, pattern.substr(length));
+        }
+      }
+      if (!pattern.empty()) {
+        const auto iter = m_Nodes.find(std::string_view(pattern));
+        if (iter != m_Nodes.end()) {
+          output.push_back(iter->second);
+          if (iter->second->isDirectory()) {
+            iter->second->findLocal(output, std::string());
+          }
+        }
+      }
+      return;
+    }
+
     for (auto iter = m_Nodes.begin(); iter != m_Nodes.end(); ++iter) {
       LPCSTR remainder = nullptr;
 

@@ -77,6 +77,12 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    turns this off) has not passed. Names that end in a space or a dot, or hold
    wildcards or a stream, and paths given relative to a directory handle, go to the
    disk as before.
+9. **One name looked up, not every name compared.** The tree matched a search pattern
+   against every entry of the directory, even a pattern without wildcards: a search for
+   one texture in a folder of 20,000 compared 20,000 names (4 to 7 ms). A plain ASCII
+   name is now looked up directly, with the folders whose names begin it, which the
+   official matching also searches; a folder holding names that begin with a dot, or a
+   name past ASCII, is matched as before.
 
 ## Measured
 
@@ -102,6 +108,9 @@ Paths that are in no mod (20,882 names a mesh patcher looks for, 3 rounds, throu
 | `GetFileAttributesW` | 68 µs | 4.7 µs |
 | `NtQueryFullAttributesFile` | 34 µs | 3.5 µs |
 | `FindFirstFileExW` one name | 188 µs | 60 µs |
+
+All 49,612 paths of the check below (in mods, in no mod, folders, patterns), one round,
+forge.3 then forge.5: `FindFirstFileExW` 157 µs then 84 µs.
 
 A full listing of Data, with every size, attribute and time, and a dump of the whole
 tree are byte for byte the same as the official build's. The official test suite passes.
