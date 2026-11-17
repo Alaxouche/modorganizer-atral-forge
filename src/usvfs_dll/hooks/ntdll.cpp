@@ -245,6 +245,7 @@ bool knownBelowMissing(const usvfs::HookCallContext& callContext,
 {
   if (!callContext.active() || objectAttributes == nullptr ||
       objectAttributes->RootDirectory != nullptr) {
+    usvfs::stats::noteReason("root-directory");
     return false;
   }
   const LPCWSTR path = static_cast<LPCWSTR>(inPath);
@@ -849,6 +850,14 @@ NTSTATUS WINAPI usvfs::hook_NtQueryDirectoryFileEx(
                                       IoStatusBlock, FileInformation, Length,
                                       FileInformationClass, QueryFlags, FileName);
     }
+    if (usvfs::stats::g_enabled) {
+      std::wstring noted = dirPath;
+      if (FileName != nullptr && FileName->Buffer != nullptr && FileName->Length > 0) {
+        noted += L'|';
+        noted.append(FileName->Buffer, FileName->Length / sizeof(wchar_t));
+      }
+      usvfs::stats::notePath(noted.c_str(), noted.size());
+    }
     if (Event == nullptr && ApcRoutine == nullptr &&
         (QueryFlags & ~ULONG(SL_RESTART_SCAN | SL_RETURN_SINGLE_ENTRY)) == 0) {
       NTSTATUS answered = STATUS_SUCCESS;
@@ -1286,6 +1295,7 @@ NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
   }
 
   UnicodeString fullName = CreateUnicodeString(ObjectAttributes);
+  usvfs::stats::notePath(static_cast<LPCWSTR>(fullName), fullName.size());
 
   if (isDeviceFile(static_cast<LPCWSTR>(fullName))) {
     return ::NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock,
@@ -1383,6 +1393,7 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
 
   UnicodeString inPath = CreateUnicodeString(ObjectAttributes);
   LPCWSTR inPathW      = static_cast<LPCWSTR>(inPath);
+  usvfs::stats::notePath(inPathW, inPath.size());
 
   if (inPath.size() == 0) {
     spdlog::get("hooks")->info(
@@ -1587,6 +1598,7 @@ NTSTATUS WINAPI usvfs::hook_NtQueryAttributesFile(
   // Why is the usual if (!callContext.active()... check missing?
 
   UnicodeString inPath = CreateUnicodeString(ObjectAttributes);
+  usvfs::stats::notePath(static_cast<LPCWSTR>(inPath), inPath.size());
 
   RedirectionInfo redir = applyReroute(READ_CONTEXT(), callContext, inPath);
   if (!redir.redirected && knownBelowMissing(callContext, ObjectAttributes, inPath)) {
@@ -1633,6 +1645,7 @@ NTSTATUS WINAPI usvfs::hook_NtQueryFullAttributesFile(
   } catch (const std::exception&) {
     return ::NtQueryFullAttributesFile(ObjectAttributes, FileInformation);
   }
+  usvfs::stats::notePath(static_cast<LPCWSTR>(inPath), inPath.size());
 
   RedirectionInfo redir = applyReroute(READ_CONTEXT(), callContext, inPath);
   if (!redir.redirected && knownBelowMissing(callContext, ObjectAttributes, inPath)) {

@@ -54,8 +54,10 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    writes every 5 s, in `<MO2>\logs\usvfs-stats\`, `<exe>-<pid>.txt` (per hook: calls,
    time the program waited, of which in the real call, calls made from inside another
    hook, rerouted, failed, failures that are a missing path outside the VFS, and calls
-   answered by item 8) and `<exe>-<pid>.csv` (the same, cumulative, per snapshot).
-   Without the file nothing is counted or written; with it, a hook costs about 2 µs
+   answered by item 8), `<exe>-<pid>.csv` (the same, cumulative, per snapshot) and,
+   every minute and at exit, `<exe>-<pid>.paths.tsv`: for the file hooks, the calls
+   and time per path, with how each call ended and, when item 8 could not answer it,
+   why. Without the file nothing is counted or written; with it, a hook costs a few µs
    more.
 8. **Files that are in no mod, answered from the tree.** A game asks for many files
    that no mod has (a texture variant, a loose file before its archive). The path is

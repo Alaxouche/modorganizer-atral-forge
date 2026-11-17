@@ -82,6 +82,41 @@ void noteWin32(bool rerouted, bool succeeded, unsigned long error);
 // the current call was answered without its real call
 void noteAnswered();
 
+// the path the current call names, for <exe>-<pid>.paths.tsv (calls and time per hook,
+// outcome and path): the first path noted during the outermost hook call is kept
+void notePathImpl(const wchar_t* path, size_t length);
+void notePathAImpl(const char* path);
+inline void notePath(const wchar_t* path)
+{
+  if (g_enabled && path != nullptr) {
+    size_t length = 0;
+    while (path[length] != L'\0') {
+      ++length;
+    }
+    notePathImpl(path, length);
+  }
+}
+inline void notePath(const wchar_t* path, size_t length)
+{
+  if (g_enabled && path != nullptr) {
+    notePathImpl(path, length);
+  }
+}
+inline void notePathA(const char* path)
+{
+  if (g_enabled && path != nullptr) {
+    notePathAImpl(path);
+  }
+}
+// why the current call was not answered from the tree (missing.h), a static string
+void noteReasonImpl(const char* reason);
+inline void noteReason(const char* reason)
+{
+  if (g_enabled) {
+    noteReasonImpl(reason);
+  }
+}
+
 // checks for the trigger file and starts the writer; called once hooks are installed
 void start(void* dllModule);
 // writes the files now (process exit)

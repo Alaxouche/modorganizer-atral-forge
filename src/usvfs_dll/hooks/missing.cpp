@@ -12,6 +12,7 @@
 
 #include "../hookcallcontext.h"
 #include "../maptracker.h"
+#include "../stats.h"
 #include "dirlisting.h"
 
 namespace ush = usvfs::shared;
@@ -115,6 +116,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
   Known known;
   const ULONGLONG ttl = keepFor();
   if (ttl == 0) {
+    usvfs::stats::noteReason("ttl-off");
     return known;
   }
 
@@ -125,6 +127,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
   const auto node =
       context->redirectionTable()->findDeepestUtf8(utf8, missingStart);
   if (node.get() == nullptr || missingStart == 0) {
+    usvfs::stats::noteReason(node.get() == nullptr ? "in-tree-or-no-root" : "outside-tree");
     return known;
   }
 
@@ -133,6 +136,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
   const std::wstring rest = ush::string_cast<std::wstring>(
       utf8.c_str() + missingStart, ush::CodePage::UTF8, utf8.size() - missingStart);
   if (rest.empty()) {
+    usvfs::stats::noteReason("empty-rest");
     return known;
   }
   size_t components = 1;
@@ -140,6 +144,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
     const size_t end = rest.find(L'\\', start);
     if (!plainName(std::wstring_view(rest).substr(
             start, end == std::wstring::npos ? std::wstring::npos : end - start))) {
+      usvfs::stats::noteReason("not-plain-name");
       return known;
     }
     if (end == std::wstring::npos) {
@@ -157,6 +162,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
   }
   if (directory.size() <= 3) {
     // a drive: always on the disk
+    usvfs::stats::noteReason("drive");
     return known;
   }
 
@@ -201,6 +207,7 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
   }
 
   if (!cached->missing) {
+    usvfs::stats::noteReason("dir-on-disk");
     return known;
   }
   known.belowMissing = true;
@@ -215,10 +222,12 @@ Known lookup(const HookContext::ConstPtr& context, std::wstring_view plainPath)
 Known lookupNt(const HookContext::ConstPtr& context, std::wstring_view ntPath)
 {
   if (ntPath.size() < 4 || ntPath.substr(0, 4) != LR"(\??\)") {
+    usvfs::stats::noteReason("not-dos-nt-path");
     return Known();
   }
   ntPath.remove_prefix(4);
   if (!RerouteW::isPlainDrivePath(ntPath)) {
+    usvfs::stats::noteReason("not-plain-path");
     return Known();
   }
   return lookup(context, ntPath);

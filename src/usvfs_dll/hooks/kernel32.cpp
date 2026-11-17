@@ -39,6 +39,7 @@ DWORD knownMissingError(const usvfs::HookCallContext& callContext,
                         const std::wstring& canonicalPath)
 {
   if (!callContext.active() || !usvfs::RerouteW::isPlainDrivePath(canonicalPath)) {
+    usvfs::stats::noteReason("not-plain-path");
     return 0;
   }
   const usvfs::missing::Known known = usvfs::missing::lookup(
@@ -50,6 +51,7 @@ DWORD knownMissingError(const usvfs::HookCallContext& callContext,
   // through the VFS is rerouted to where it was
   const size_t slash = canonicalPath.find_last_of(L'\\');
   if (!usvfs::k32DeleteTracker.lookup(canonicalPath.substr(0, slash)).empty()) {
+    usvfs::stats::noteReason("deleted-parent");
     return 0;
   }
   return known.parentInTree && known.parentSourceIsDirectory ? ERROR_FILE_NOT_FOUND
@@ -178,6 +180,7 @@ HMODULE WINAPI usvfs::hook_LoadLibraryExW(LPCWSTR lpFileName, HANDLE hFile,
   HMODULE res = nullptr;
 
   HOOK_START_GROUP(MutExHookGroup::LOAD_LIBRARY)
+  usvfs::stats::notePath(lpFileName);
   // Why is the usual if (!callContext.active()... check missing?
 
   RerouteW reroute = RerouteW::create(READ_CONTEXT(), callContext, lpFileName);
@@ -420,6 +423,7 @@ BOOL WINAPI usvfs::hook_GetFileAttributesExW(LPCWSTR lpFileName,
   BOOL res = FALSE;
 
   HOOK_START_GROUP(MutExHookGroup::FILE_ATTRIBUTES)
+  usvfs::stats::notePath(lpFileName);
   if (!callContext.active() || !RerouteW::interestingPath(lpFileName)) {
     res = GetFileAttributesExW(lpFileName, fInfoLevelId, lpFileInformation);
     callContext.updateLastError();
@@ -526,6 +530,7 @@ DWORD WINAPI usvfs::hook_GetFileAttributesW(LPCWSTR lpFileName)
   DWORD res = 0UL;
 
   HOOK_START_GROUP(MutExHookGroup::FILE_ATTRIBUTES)
+  usvfs::stats::notePath(lpFileName);
   if (!callContext.active() || !RerouteW::interestingPath(lpFileName)) {
     res = GetFileAttributesW(lpFileName);
     callContext.updateLastError();
@@ -1532,6 +1537,7 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
   HANDLE res = INVALID_HANDLE_VALUE;
 
   HOOK_START_GROUP(MutExHookGroup::SEARCH_FILES)
+  usvfs::stats::notePath(lpFileName);
   if (!callContext.active()) {
     res = FindFirstFileExW(lpFileName, fInfoLevelId, lpFindFileData, fSearchOp,
                            lpSearchFilter, dwAdditionalFlags);
@@ -1718,6 +1724,7 @@ DWORD WINAPI usvfs::hook_GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKey
   DWORD res = 0;
 
   HOOK_START_GROUP(MutExHookGroup::OPEN_FILE)
+  usvfs::stats::notePathA(lpFileName);
 
   if (!callContext.active() || !RerouteW::interestingPath(lpFileName)) {
     res = ::GetPrivateProfileStringA(lpAppName, lpKeyName, lpDefault, lpReturnedString,
@@ -1767,6 +1774,7 @@ DWORD WINAPI usvfs::hook_GetPrivateProfileStringW(LPCWSTR lpAppName, LPCWSTR lpK
   DWORD res = 0;
 
   HOOK_START_GROUP(MutExHookGroup::OPEN_FILE)
+  usvfs::stats::notePath(lpFileName);
 
   if (!callContext.active() || !RerouteW::interestingPath(lpFileName)) {
     res = ::GetPrivateProfileStringW(lpAppName, lpKeyName, lpDefault, lpReturnedString,

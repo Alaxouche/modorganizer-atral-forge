@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace usvfs::stats
@@ -38,6 +39,67 @@ struct Outcome
 };
 thread_local Outcome t_outerOutcome;
 thread_local Outcome t_innerOutcome;
+
+// the path of the outermost call, what answered it and why it was not answered
+thread_local std::wstring t_path;
+thread_local bool t_pathSet       = false;
+thread_local int t_pathDepth      = 0;  // depth of the hook that noted the path
+thread_local bool t_answered      = false;
+thread_local const char* t_reason = nullptr;
+
+struct PathCount
+{
+  uint64_t calls = 0;
+  uint64_t ticks = 0;
+};
+constexpr size_t kMaxPaths = 400000;
+SRWLOCK g_pathLock         = SRWLOCK_INIT;
+// key: hook \t outcome \t reason \t path
+std::unordered_map<std::wstring, PathCount>* g_paths = nullptr;
+
+const wchar_t* outcomeName(const Outcome& o)
+{
+  if (t_answered) {
+    return L"answered";
+  }
+  if (!o.set) {
+    return L"-";
+  }
+  if (o.rerouted) {
+    return o.failed ? L"rerouted-failed" : L"rerouted";
+  }
+  if (o.missing) {
+    return L"missing";
+  }
+  return o.failed ? L"failed" : L"ok";
+}
+
+void recordPath(const Slot* s, const Outcome& o, uint64_t ticks)
+{
+  std::wstring key;
+  key.reserve(64 + t_path.size());
+  for (const char* c = s->name; *c != '\0'; ++c) {
+    key += static_cast<wchar_t>(static_cast<unsigned char>(*c));
+  }
+  key += L'\t';
+  key += outcomeName(o);
+  key += L'\t';
+  for (const char* c = t_reason != nullptr ? t_reason : "-"; *c != '\0'; ++c) {
+    key += static_cast<wchar_t>(static_cast<unsigned char>(*c));
+  }
+  key += L'\t';
+  const size_t prefix = key.size();
+  key += t_path;
+  AcquireSRWLockExclusive(&g_pathLock);
+  if (g_paths->size() >= kMaxPaths && g_paths->find(key) == g_paths->end()) {
+    key.resize(prefix);
+    key += L"(more paths)";
+  }
+  PathCount& count = (*g_paths)[key];
+  ++count.calls;
+  count.ticks += ticks;
+  ReleaseSRWLockExclusive(&g_pathLock);
+}
 
 void apply(Slot* s, const Outcome& o)
 {
@@ -93,7 +155,51 @@ void writeFile(const std::wstring& path, const std::string& text, bool append)
   CloseHandle(h);
 }
 
-void write()
+// <exe>-<pid>.paths.tsv: per hook, outcome, reason and path, the calls and their time,
+// most time first
+void writePaths()
+{
+  std::vector<std::pair<std::wstring, PathCount>> rows;
+  AcquireSRWLockShared(&g_pathLock);
+  rows.reserve(g_paths->size());
+  for (const auto& entry : *g_paths) {
+    rows.emplace_back(entry.first, entry.second);
+  }
+  ReleaseSRWLockShared(&g_pathLock);
+  std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+    return a.second.ticks > b.second.ticks;
+  });
+
+  std::string text = "hook\toutcome\treason\tcalls\ttime_us\tpath\n";
+  std::string key;
+  char numbers[64];
+  for (const auto& row : rows) {
+    // the key is hook, outcome, reason, path; the line puts calls and time before path
+    const std::wstring& k = row.first;
+    size_t tabs = 0, split = 0;
+    for (size_t i = 0; i < k.size(); ++i) {
+      if (k[i] == L'\t' && ++tabs == 3) {
+        split = i + 1;
+        break;
+      }
+    }
+    const int length = WideCharToMultiByte(CP_UTF8, 0, k.data(), static_cast<int>(k.size()), nullptr, 0,
+                                           nullptr, nullptr);
+    key.resize(static_cast<size_t>(length));
+    WideCharToMultiByte(CP_UTF8, 0, k.data(), static_cast<int>(k.size()), key.data(), length, nullptr,
+                        nullptr);
+    const int head = WideCharToMultiByte(CP_UTF8, 0, k.data(), static_cast<int>(split), nullptr, 0,
+                                         nullptr, nullptr);
+    std::snprintf(numbers, sizeof(numbers), "%llu\t%.0f\t", row.second.calls, micros(row.second.ticks));
+    text.append(key, 0, static_cast<size_t>(head));
+    text += numbers;
+    text.append(key, static_cast<size_t>(head), std::string::npos);
+    text += '\n';
+  }
+  writeFile(g_base + L".paths.tsv", text, false);
+}
+
+void write(bool withPaths)
 {
   AcquireSRWLockExclusive(&g_writeLock);
   const double elapsed = micros(now() - g_started) / 1e6;
@@ -132,16 +238,17 @@ void write()
   std::snprintf(line, sizeof(line),
                 "usvfs hook counters, %.1f s after the hooks were installed, snapshot %u\n"
                 "time = what the program waited in the hook (outermost hooks only), real = of which in the real "
-                "call\n\n%-48s %10s %12s %12s %9s %10s %10s %10s %10s\n",
+                "call\n\n%-48s %10s %12s %12s %9s %10s %10s %10s %10s %10s\n",
                 elapsed, g_snapshot, "hook", "calls", "time ms", "real ms", "us/call", "nested", "rerouted",
                 "failed", "missing", "answered");
   text += line;
   uint64_t totalTicks = 0;
   for (const auto& r : rows) {
     totalTicks += r.ticks;
-    std::snprintf(line, sizeof(line), "%-48s %10llu %12.1f %12.1f %9.2f %10llu %10llu %10llu %10llu\n",
+    std::snprintf(line, sizeof(line), "%-48s %10llu %12.1f %12.1f %9.2f %10llu %10llu %10llu %10llu %10llu\n",
                   r.slot->name, r.calls, micros(r.ticks) / 1000, micros(r.real) / 1000,
-                  r.calls ? micros(r.ticks) / r.calls : 0.0, r.nested, r.rerouted, r.failed, r.missing);
+                  r.calls ? micros(r.ticks) / r.calls : 0.0, r.nested, r.rerouted, r.failed, r.missing,
+                  r.answered);
     text += line;
   }
   std::snprintf(line, sizeof(line), "\ntotal time in hooks: %.1f ms\n", micros(totalTicks) / 1000);
@@ -150,15 +257,18 @@ void write()
 
   std::string csv;
   if (g_snapshot == 0) {
-    csv += "snapshot,elapsed_s,hook,calls,time_us,real_us,nested,rerouted,failed,missing\n";
+    csv += "snapshot,elapsed_s,hook,calls,time_us,real_us,nested,rerouted,failed,missing,answered\n";
   }
   for (const auto& r : rows) {
-    std::snprintf(line, sizeof(line), "%u,%.1f,%s,%llu,%.0f,%.0f,%llu,%llu,%llu,%llu\n", g_snapshot, elapsed,
-                  r.slot->name, r.calls, micros(r.ticks), micros(r.real), r.nested, r.rerouted, r.failed,
-                  r.missing);
+    std::snprintf(line, sizeof(line), "%u,%.1f,%s,%llu,%.0f,%.0f,%llu,%llu,%llu,%llu,%llu\n", g_snapshot,
+                  elapsed, r.slot->name, r.calls, micros(r.ticks), micros(r.real), r.nested, r.rerouted,
+                  r.failed, r.missing, r.answered);
     csv += line;
   }
   writeFile(g_base + L".csv", csv, true);
+  if (withPaths) {
+    writePaths();
+  }
   ++g_snapshot;
   ReleaseSRWLockExclusive(&g_writeLock);
 }
@@ -207,6 +317,9 @@ void HookTimer::begin(Slot* s)
     t_outer        = s;
     t_outerOutcome = Outcome();
     t_innerOutcome = Outcome();
+    t_pathSet      = false;
+    t_answered     = false;
+    t_reason       = nullptr;
     m_start        = now();
   }
 }
@@ -214,11 +327,17 @@ void HookTimer::begin(Slot* s)
 void HookTimer::end()
 {
   if (m_outermost) {
-    m_slot->ticks += now() - m_start;
+    const uint64_t ticks = now() - m_start;
+    m_slot->ticks += ticks;
     if (m_countCall) {
       ++m_slot->calls;
     }
-    apply(m_slot, t_outerOutcome.set ? t_outerOutcome : t_innerOutcome);
+    const Outcome& outcome = t_outerOutcome.set ? t_outerOutcome : t_innerOutcome;
+    apply(m_slot, outcome);
+    if (t_pathSet) {
+      recordPath(m_slot, outcome, ticks);
+      t_pathSet = false;
+    }
     t_outer = nullptr;
   } else if (m_countCall) {
     ++m_slot->nested;
@@ -259,6 +378,43 @@ void noteAnswered()
 {
   if (g_enabled && t_outer != nullptr) {
     ++t_outer->answered;
+    // what the hook that named the path did, not the hooks below it
+    if (!t_pathSet || t_depth <= t_pathDepth) {
+      t_answered = true;
+    }
+  }
+}
+
+void notePathImpl(const wchar_t* path, size_t length)
+{
+  if (t_depth == 0 || t_pathSet || t_writer || length > 32767) {
+    return;
+  }
+  t_path.assign(path, length);
+  t_pathSet   = true;
+  t_pathDepth = t_depth;
+}
+
+void notePathAImpl(const char* path)
+{
+  if (t_depth == 0 || t_pathSet || t_writer) {
+    return;
+  }
+  const int length = MultiByteToWideChar(CP_ACP, 0, path, -1, nullptr, 0);
+  if (length <= 0) {
+    return;
+  }
+  t_path.resize(static_cast<size_t>(length));
+  MultiByteToWideChar(CP_ACP, 0, path, -1, t_path.data(), length);
+  t_path.resize(static_cast<size_t>(length - 1));
+  t_pathSet   = true;
+  t_pathDepth = t_depth;
+}
+
+void noteReasonImpl(const char* reason)
+{
+  if (t_depth > 0 && t_reason == nullptr && (!t_pathSet || t_depth <= t_pathDepth)) {
+    t_reason = reason;
   }
 }
 
@@ -290,13 +446,15 @@ void start(void* dllModule)
   QueryPerformanceFrequency(&f);
   g_frequency = static_cast<uint64_t>(f.QuadPart);
   g_started   = now();
+  g_paths     = new std::unordered_map<std::wstring, PathCount>();
   g_enabled   = true;
 
   std::thread([] {
     t_writer = true;
     for (;;) {
       Sleep(5000);
-      write();
+      // the path table is large: once a minute
+      write(g_snapshot % 12 == 11);
     }
   }).detach();
 }
@@ -308,7 +466,7 @@ void flush()
   }
   const bool wasWriter = t_writer;
   t_writer             = true;
-  write();
+  write(true);
   t_writer = wasWriter;
 }
 
