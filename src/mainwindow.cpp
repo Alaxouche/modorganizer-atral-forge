@@ -487,15 +487,16 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
           [=](auto&& oldName, auto&& newName) {
             modRenamed(oldName, newName);
           });
-  connect(m_OrganizerCore.modList(), &ModList::modUninstalled, [=](auto&& name) {
-    modRemoved(name);
-  });
+  connect(m_OrganizerCore.modList(), &ModList::modUninstalled,
+          [=](auto&& modName, auto&& files, auto&& nexusFiles) {
+            modRemoved(modName, files, nexusFiles);
+          });
   connect(m_OrganizerCore.modList(), &ModList::fileMoved, [=](auto&&... args) {
     fileMoved(args...);
   });
   connect(m_OrganizerCore.installationManager(), &InstallationManager::modReplaced,
-          [=](auto&& name) {
-            modRemoved(name);
+          [=](auto&& modName, auto&& files, auto&& nexusFiles) {
+            modRemoved(modName, files, nexusFiles);
           });
   connect(m_OrganizerCore.downloadManager(), &DownloadManager::showMessage,
           [=](auto&& message) {
@@ -2530,10 +2531,59 @@ void MainWindow::fileMoved(const QString& filePath, const QString& oldOriginName
   }
 }
 
-void MainWindow::modRemoved(const QString& fileName)
+// A mod removed or replaced releases the archives it was installed from: all of them
+// when it was installed again with merge (mergedInstallationFiles), and for a mod merged
+// before that list existed, the downloads of the Nexus files it was installed from. An
+// archive another mod was also installed from stays installed.
+void MainWindow::modRemoved(const QString& modName, const QStringList& fileNames,
+                            const ModInfo::NexusFileList& nexusFiles)
 {
-  if (!fileName.isEmpty() && !QFileInfo(fileName).isAbsolute()) {
-    m_OrganizerCore.downloadManager()->markUninstalled(fileName);
+  QSet<QString> usedFiles;
+  std::set<std::pair<int, int>> usedNexusFiles;
+  for (unsigned int i = 0; i < ModInfo::getNumMods(); ++i) {
+    const ModInfo::Ptr mod = ModInfo::getByIndex(i);
+    if (mod->name() == modName) {
+      continue;
+    }
+    for (const QString& file : mod->installationFiles()) {
+      usedFiles.insert(QFileInfo(file).fileName().toLower());
+    }
+    const auto installed = mod->installedFiles();
+    usedNexusFiles.insert(installed.begin(), installed.end());
+  }
+
+  QStringList archives;
+  const auto add = [&](const QString& file) {
+    if (file.isEmpty() || QFileInfo(file).isAbsolute() ||
+        usedFiles.contains(QFileInfo(file).fileName().toLower()) ||
+        archives.contains(file, Qt::CaseInsensitive)) {
+      return;
+    }
+    archives.append(file);
+  };
+
+  for (const QString& file : fileNames) {
+    add(file);
+  }
+
+  std::set<std::pair<int, int>> released;
+  for (const auto& nexusFile : nexusFiles) {
+    if (nexusFile.first > 0 && nexusFile.second > 0 &&
+        !usedNexusFiles.contains(nexusFile)) {
+      released.insert(nexusFile);
+    }
+  }
+  for (const QString& file :
+       m_OrganizerCore.downloadManager()->installedArchivesOf(released)) {
+    add(file);
+  }
+
+  if (archives.size() > 1) {
+    log::info("mod '{}' released {} archives: {}", modName, archives.size(),
+              archives.join(", "));
+  }
+  for (const QString& file : archives) {
+    m_OrganizerCore.downloadManager()->markUninstalled(file);
   }
 }
 

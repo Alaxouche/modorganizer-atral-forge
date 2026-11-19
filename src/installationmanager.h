@@ -303,9 +303,13 @@ signals:
   void progressUpdate();
 
   /**
-   * @brief An existing mod has been replaced with a newly installed one.
+   * @brief An existing mod is about to be replaced with a newly installed one.
+   * @param modName name of the mod
+   * @param fileNames the archives it was installed from, merged ones included
+   * @param nexusFiles the Nexus files (mod id, file id) installed into it
    */
-  void modReplaced(const QString fileName);
+  void modReplaced(const QString& modName, const QStringList& fileNames,
+                   const ModInfo::NexusFileList& nexusFiles);
 
 private:
   struct CaseInsensitive

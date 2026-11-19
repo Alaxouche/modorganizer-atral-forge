@@ -323,7 +323,24 @@ public:  // IModInterface implementations / Re-declaration
    */
   virtual QString installationFile() const = 0;
 
+  /**
+   * @return the archives this mod was installed from: the last one and, for a mod
+   *  installed again with merge, the ones before it (mergedInstallationFiles)
+   */
+  virtual QStringList installationFiles() const
+  {
+    const QString file = installationFile();
+    return file.isEmpty() ? QStringList() : QStringList{file};
+  }
+
   virtual std::set<std::pair<int, int>> installedFiles() const = 0;
+
+  // the Nexus files (mod id, file id) of installedFiles(), as signals pass them
+  using NexusFileList = QList<std::pair<int, int>>;
+  static NexusFileList nexusFileList(const std::set<std::pair<int, int>>& files)
+  {
+    return NexusFileList(files.begin(), files.end());
+  }
 
   /**
    * @return true if this mod was marked as converted by the user.

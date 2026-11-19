@@ -1156,7 +1156,8 @@ void ModList::removeRowForce(int row, const QModelIndex& parent, bool recycle)
     emit removeOrigin(modInfo->name());
   }
   if (!modInfo->isBackup()) {
-    emit modUninstalled(modInfo->installationFile());
+    emit modUninstalled(modInfo->name(), modInfo->installationFiles(),
+                        ModInfo::nexusFileList(modInfo->installedFiles()));
   }
 }
 

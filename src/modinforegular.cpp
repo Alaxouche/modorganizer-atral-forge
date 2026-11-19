@@ -100,6 +100,8 @@ ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)
   meta.newestVersion    = metaFile.value("newestVersion", "").toString();
   meta.ignoredVersion   = metaFile.value("ignoredVersion", "").toString();
   meta.installationFile = metaFile.value("installationFile", "").toString();
+  meta.mergedInstallationFiles =
+      metaFile.value("mergedInstallationFiles").toStringList();
   meta.nexusDescription = metaFile.value("nexusDescription", "").toString();
   meta.nexusFileStatus  = metaFile.value("nexusFileStatus", "1").toInt();
   meta.nexusCategory    = metaFile.value("nexusCategory", 0).toInt();
@@ -195,6 +197,7 @@ void ModInfoRegular::applyMetaData(const MetaData& meta)
   m_NewestVersion    = meta.newestVersion;
   m_IgnoredVersion   = meta.ignoredVersion;
   m_InstallationFile = meta.installationFile;
+  m_MergedInstallationFiles = meta.mergedInstallationFiles;
   m_NexusDescription = meta.nexusDescription;
   m_NexusFileStatus  = meta.nexusFileStatus;
   m_NexusCategory    = meta.nexusCategory;
@@ -1098,6 +1101,16 @@ std::vector<QString> ModInfoRegular::getIniTweaks() const
     result.push_back(absolutePath().append("/INI Tweaks/").append(name));
   }
   return result;
+}
+
+QStringList ModInfoRegular::installationFiles() const
+{
+  QStringList files = m_MergedInstallationFiles;
+  if (!m_InstallationFile.isEmpty() &&
+      !files.contains(m_InstallationFile, Qt::CaseInsensitive)) {
+    files.append(m_InstallationFile);
+  }
+  return files;
 }
 
 std::map<QString, QVariant>

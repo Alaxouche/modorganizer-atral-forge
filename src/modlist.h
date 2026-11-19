@@ -305,9 +305,12 @@ signals:
 
   /**
    * @brief emitted after a mod has been uninstalled
-   * @param fileName filename of the mod being uninstalled
+   * @param modName name of the mod
+   * @param fileNames the archives the mod was installed from, merged ones included
+   * @param nexusFiles the Nexus files (mod id, file id) installed into it
    */
-  void modUninstalled(const QString& fileName);
+  void modUninstalled(const QString& modName, const QStringList& fileNames,
+                      const ModInfo::NexusFileList& nexusFiles);
 
   /**
    * @brief QML seems to handle overloaded signals poorly - create unique signal for

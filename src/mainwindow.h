@@ -386,7 +386,8 @@ private slots:
                         int requestID, int errorCode, const QString& errorString);
 
   void modRenamed(const QString& oldName, const QString& newName);
-  void modRemoved(const QString& fileName);
+  void modRemoved(const QString& modName, const QStringList& fileNames,
+                  const ModInfo::NexusFileList& nexusFiles);
 
   void hookUpWindowTutorials();
   bool shouldStartTutorial() const;

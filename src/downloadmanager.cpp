@@ -1791,6 +1791,42 @@ void DownloadManager::markUninstalled(QString fileName)
   }
 }
 
+QStringList
+DownloadManager::installedArchivesOf(const std::set<std::pair<int, int>>& nexusFiles) const
+{
+  QStringList archives;
+  if (nexusFiles.empty()) {
+    return archives;
+  }
+
+  // every .meta of the folder is in the cache of the last refresh, hidden downloads too;
+  // a match is read again from the disk before it counts
+  constexpr std::wstring_view metaSuffix = L".meta";
+  const QString folder = QDir::fromNativeSeparators(m_OutputDirectory) + "/";
+  for (const auto& [lowerName, cached] : m_MetaCache) {
+    const auto& data = cached.data;
+    if (!data.installed || data.uninstalled ||
+        !nexusFiles.contains({data.modID, data.fileID})) {
+      continue;
+    }
+    if (!lowerName.ends_with(metaSuffix)) {
+      continue;
+    }
+    const QString archive = QString::fromStdWString(
+        lowerName.substr(0, lowerName.size() - metaSuffix.size()));
+    if (!QFile::exists(folder + archive)) {
+      continue;
+    }
+    const DownloadInfo::MetaData current =
+        DownloadInfo::readMetaData(folder + archive + ".meta");
+    if (current.installed && !current.uninstalled &&
+        nexusFiles.contains({current.modID, current.fileID})) {
+      archives.append(archive);
+    }
+  }
+  return archives;
+}
+
 QString DownloadManager::getDownloadFileName(const QString& baseName, bool rename) const
 {
   QString fullPath = m_OutputDirectory + "/" + MOBase::sanitizeFileName(baseName);

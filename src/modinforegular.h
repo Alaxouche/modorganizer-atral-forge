@@ -419,6 +419,7 @@ private:
     MOBase::VersionInfo newestVersion;
     MOBase::VersionInfo ignoredVersion;
     QString installationFile;
+    QStringList mergedInstallationFiles;
     QString nexusDescription;
     int nexusFileStatus;
     int nexusCategory;
@@ -465,6 +466,7 @@ public:
 
   virtual QString gameName() const override { return m_GameName; }
   virtual QString installationFile() const override { return m_InstallationFile; }
+  QStringList installationFiles() const override;
   virtual bool converted() const override { return m_Converted; }
   virtual bool validated() const override { return m_Validated; }
   virtual std::set<std::pair<int, int>> installedFiles() const override
@@ -504,6 +506,7 @@ private:
   QString m_Name;
   QString m_Path;
   QString m_InstallationFile;
+  QStringList m_MergedInstallationFiles;
   QString m_Comments;
   QString m_Notes;
   QString m_NexusDescription;

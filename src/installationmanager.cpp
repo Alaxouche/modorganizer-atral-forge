@@ -479,8 +479,9 @@ InstallationResult InstallationManager::testOverwrite(GuessedValue<QString>& mod
         unsigned int idx = ModInfo::getIndex(modName);
         if (idx != UINT_MAX) {
           auto modInfo = ModInfo::getByIndex(idx);
-          // mark the old install file as uninstalled
-          emit modReplaced(modInfo->installationFile());
+          // mark the old install files as uninstalled, merged ones included
+          emit modReplaced(modInfo->name(), modInfo->installationFiles(),
+                           ModInfo::nexusFileList(modInfo->installedFiles()));
         }
         // save original settings like categories. Because it makes sense
         QString metaFilename = targetDirectory + "/meta.ini";
@@ -553,12 +554,17 @@ InstallationResult InstallationManager::doInstall(GuessedValue<QString>& modName
     return {IPluginInstaller::RESULT_FAILED};
   }
 
-  bool merge = false;
   // determine target directory
   InstallationResult result = testOverwrite(modName);
   if (!result) {
     return result;
   }
+
+  // installed into an existing mod with "Merge": the mod keeps its installed Nexus files
+  // and its highest version, and the archive gets added to the ones it came from. This
+  // was never set (always false), so a merge cleared the installed files like a new
+  // install.
+  const bool merge = result.merged();
 
   result.m_name = modName;
 
@@ -613,6 +619,29 @@ InstallationResult InstallationManager::doInstall(GuessedValue<QString>& modName
     settingsFile.setValue("category", QString::number(categoryID));
   }
   settingsFile.setValue("nexusFileStatus", fileCategoryID);
+
+  // A merge installs one more archive into the mod: the archives it was installed from
+  // before are kept in mergedInstallationFiles, so that removing or replacing the mod
+  // marks them all uninstalled, not only the last one. A new install starts the list over.
+  {
+    QStringList merged = settingsFile.value("mergedInstallationFiles").toStringList();
+    if (merge) {
+      const QString previous = settingsFile.value("installationFile").toString();
+      if (!previous.isEmpty() && !merged.contains(previous, Qt::CaseInsensitive)) {
+        merged.append(previous);
+      }
+      merged.removeIf([&](const QString& file) {
+        return file.compare(m_CurrentFile, Qt::CaseInsensitive) == 0;
+      });
+    } else {
+      merged.clear();
+    }
+    if (merged.isEmpty()) {
+      settingsFile.remove("mergedInstallationFiles");
+    } else {
+      settingsFile.setValue("mergedInstallationFiles", merged);
+    }
+  }
   settingsFile.setValue("installationFile", m_CurrentFile);
   settingsFile.setValue("repository", repository);
 

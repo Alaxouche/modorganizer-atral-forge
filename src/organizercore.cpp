@@ -937,7 +937,10 @@ ModInfo::Ptr OrganizerCore::installDownload(int index, int priority)
         doInstall(fileName, modName, currentMod, priority, false);
 
     if (modInfo != nullptr) {
+      // written now: the next install into this mod (a merge) reads meta.ini again,
+      // and the periodic save may not have come by then
       modInfo->addInstalledFile(modID, fileID);
+      modInfo->saveMeta();
       m_DownloadManager.markInstalled(index);
       if (settings().interface().hideDownloadsAfterInstallation()) {
         m_DownloadManager.removeDownload(index, false);
@@ -972,6 +975,7 @@ ModInfo::Ptr OrganizerCore::installArchive(const QString& archivePath, int prior
       int modId  = m_DownloadManager.getModID(dlIdx);
       int fileId = m_DownloadManager.getFileInfo(dlIdx)->fileID;
       modInfo->addInstalledFile(modId, fileId);
+      modInfo->saveMeta();
     }
     m_DownloadManager.markInstalled(archivePath);
   }

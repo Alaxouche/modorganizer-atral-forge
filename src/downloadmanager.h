@@ -435,6 +435,12 @@ public:
   void markUninstalled(QString download);
 
   /**
+   * @brief the archives of the downloads folder, hidden ones included, whose .meta says
+   *  installed and names one of these Nexus files (mod id, file id)
+   **/
+  QStringList installedArchivesOf(const std::set<std::pair<int, int>>& nexusFiles) const;
+
+  /**
    * @brief refreshes the list of downloads
    */
   void refreshList();
