@@ -45,6 +45,10 @@ DownloadsTab::DownloadsTab(OrganizerCore& core, Ui::MainWindow* mwui)
           SLOT(removeDownloadPermanently(int)));
   connect(ui.list, SIGNAL(restoreDownload(int)), m_core.downloadManager(),
           SLOT(restoreDownload(int)));
+  connect(ui.list, &DownloadListView::removeDownloadList, m_core.downloadManager(),
+          &DownloadManager::removeDownloadList);
+  connect(ui.list, &DownloadListView::restoreDownloadList, m_core.downloadManager(),
+          &DownloadManager::restoreDownloadList);
   connect(ui.list, SIGNAL(cancelDownload(int)), m_core.downloadManager(),
           SLOT(cancelDownload(int)));
   connect(ui.list, SIGNAL(pauseDownload(int)), m_core.downloadManager(),

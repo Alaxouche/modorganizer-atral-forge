@@ -1114,6 +1114,84 @@ void DownloadManager::removeDownloads(int index, bool deleteFile, bool recycle)
   refreshList();
 }
 
+void DownloadManager::removeDownloadList(QList<int> indices, bool deleteFile,
+                                         bool recycle)
+{
+  try {
+    // avoid dirWatcher triggering refreshes
+    ScopedDisableDirWatcher scopedDirWatcher(this);
+
+    emit aboutToUpdate();
+
+    // from the last row, so the rows still to remove keep their index
+    std::sort(indices.begin(), indices.end(), std::greater<int>());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+
+    QStringList files;
+    for (const int index : indices) {
+      if (index < 0 || index >= m_ActiveDownloads.size()) {
+        log::error("remove: invalid download index {}", index);
+        continue;
+      }
+
+      DownloadInfo* download = m_ActiveDownloads.at(index);
+      if ((download->m_State == STATE_STARTED) ||
+          (download->m_State == STATE_DOWNLOADING)) {
+        log::error("tried to remove active download");
+        continue;
+      }
+
+      QString filePath = m_OutputDirectory + "/" + download->m_FileName;
+      if ((download->m_State == STATE_PAUSED) || (download->m_State == STATE_ERROR)) {
+        filePath = download->m_Output.fileName();
+      }
+
+      if (deleteFile) {
+        files.append(QDir::toNativeSeparators(filePath));
+        if (QFile::exists(filePath + ".meta")) {
+          files.append(QDir::toNativeSeparators(filePath + ".meta"));
+        }
+      } else if (!download->m_Hidden) {
+        QSettings metaSettings(filePath + ".meta", QSettings::IniFormat);
+        metaSettings.setValue("removed", true);
+      }
+
+      m_DownloadRemoved(index);
+      delete download;
+      m_ActiveDownloads.erase(m_ActiveDownloads.begin() + index);
+    }
+
+    // one shell operation for all the files: one move to the Recycle Bin, one
+    // progress window; what could not be deleted comes back with the refresh below
+    if (!files.isEmpty() && !shellDelete(files, recycle)) {
+      reportError(tr("failed to delete some of the %1 selected files").arg(files.size()));
+    }
+
+    emit update(-1);
+  } catch (const std::exception& e) {
+    log::error("failed to remove downloads: {}", e.what());
+  }
+  refreshList();
+}
+
+void DownloadManager::restoreDownloadList(QList<int> indices)
+{
+  ScopedDisableDirWatcher scopedDirWatcher(this);
+  for (const int index : indices) {
+    if (index < 0 || index >= m_ActiveDownloads.size()) {
+      continue;
+    }
+    DownloadInfo* download = m_ActiveDownloads.at(index);
+    if (download->m_Hidden) {
+      download->m_Hidden = false;
+      QSettings metaSettings(m_OutputDirectory + "/" + download->m_FileName + ".meta",
+                             QSettings::IniFormat);
+      metaSettings.setValue("removed", false);
+    }
+  }
+  emit update(-1);
+}
+
 void DownloadManager::cancelDownload(int index)
 {
   if ((index < 0) || (index >= m_ActiveDownloads.size())) {

@@ -582,6 +582,13 @@ class InterfaceSettings
 public:
   InterfaceSettings(QSettings& settings);
 
+  // whether title bars and command link buttons take the theme's colors (themefixes.h)
+  //
+  bool themedTitleBars() const;
+  void setThemedTitleBars(bool b);
+  bool themedCommandLinks() const;
+  void setThemedCommandLinks(bool b);
+
   // whether the GUI should be locked when running executables
   //
   bool lockGUI() const;

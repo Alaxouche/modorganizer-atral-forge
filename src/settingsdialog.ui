@@ -438,36 +438,60 @@
          <property name="alignment">
           <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
          </property>
-         <layout class="QHBoxLayout" name="horizontalLayout_13">
+         <layout class="QVBoxLayout" name="styleGroupLayout">
           <item>
-           <widget class="QComboBox" name="styleBox">
+           <layout class="QHBoxLayout" name="horizontalLayout_13">
+            <item>
+             <widget class="QComboBox" name="styleBox">
+              <property name="toolTip">
+               <string>Visual theme of the user interface.</string>
+              </property>
+              <property name="whatsThis">
+               <string>Visual theme of the user interface.</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="exploreStyles">
+              <property name="text">
+               <string>Explore...</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="horizontalSpacer_5">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="themedTitleBarsBox">
             <property name="toolTip">
-             <string>Visual theme of the user interface.</string>
+             <string>Colors the title bar of every window with the window and text colors of the theme. Windows 11 colors the bar; Windows 10 only makes it dark for dark themes.</string>
             </property>
-            <property name="whatsThis">
-             <string>Visual theme of the user interface.</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="exploreStyles">
             <property name="text">
-             <string>Explore...</string>
+             <string>Color the title bars of windows with the theme</string>
             </property>
            </widget>
           </item>
           <item>
-           <spacer name="horizontalSpacer_5">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
+           <widget class="QCheckBox" name="themedCommandLinksBox">
+            <property name="toolTip">
+             <string>With a dark theme, draws the text of the large buttons of dialogs (such as the confirmation to delete a mod) in the theme's button text color, instead of the dark blue of the Windows style.</string>
             </property>
-            <property name="sizeHint" stdset="0">
-             <size>
-              <width>40</width>
-              <height>20</height>
-             </size>
+            <property name="text">
+             <string>Readable dialog buttons with dark themes</string>
             </property>
-           </spacer>
+           </widget>
           </item>
          </layout>
         </widget>

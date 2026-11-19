@@ -524,6 +524,21 @@ public slots:
   void removeDownloadPermanently(int index);
 
   /**
+   * @brief removes several downloads at once (the rows selected in the list): their
+   *files go in one shell operation and the list is refreshed once
+   * @param indices rows of the downloads, in any order
+   * @param deleteFile as for removeDownload()
+   * @param recycle when deleting, to the Recycle Bin rather than permanently
+   **/
+  void removeDownloadList(QList<int> indices, bool deleteFile, bool recycle);
+
+  /**
+   * @brief restores several hidden downloads to view at once
+   * @param indices rows of the downloads, in any order
+   **/
+  void restoreDownloadList(QList<int> indices);
+
+  /**
    * @brief restores the specified download to view (which was previously hidden
    * @param index index of the download to restore
    */

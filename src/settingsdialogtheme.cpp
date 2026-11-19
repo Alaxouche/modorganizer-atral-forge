@@ -3,6 +3,7 @@
 #include "colortable.h"
 #include "modlist.h"
 #include "shared/appconfig.h"
+#include "themefixes.h"
 #include "ui_settingsdialog.h"
 #include <questionboxmemory.h>
 #include <utility.h>
@@ -14,6 +15,8 @@ ThemeSettingsTab::ThemeSettingsTab(Settings& s, SettingsDialog& d) : SettingsTab
   // style
   addStyles();
   selectStyle();
+  ui->themedTitleBarsBox->setChecked(s.interface().themedTitleBars());
+  ui->themedCommandLinksBox->setChecked(s.interface().themedCommandLinks());
 
   // colors
   ui->colorTable->load(s);
@@ -38,6 +41,12 @@ void ThemeSettingsTab::update()
     settings().interface().setStyleName(newStyle);
     emit settings().styleChanged(newStyle);
   }
+
+  // title bars and dialog buttons, applied to the open windows at once
+  settings().interface().setThemedTitleBars(ui->themedTitleBarsBox->isChecked());
+  settings().interface().setThemedCommandLinks(ui->themedCommandLinksBox->isChecked());
+  themefixes::setTitleBars(ui->themedTitleBarsBox->isChecked());
+  themefixes::setCommandLinks(ui->themedCommandLinksBox->isChecked());
 
   // colors
   ui->colorTable->commitColors();

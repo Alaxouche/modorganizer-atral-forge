@@ -2116,6 +2116,26 @@ void SteamSettings::setLogin(QString username, QString password)
 
 InterfaceSettings::InterfaceSettings(QSettings& settings) : m_Settings(settings) {}
 
+bool InterfaceSettings::themedTitleBars() const
+{
+  return get<bool>(m_Settings, "Settings", "themed_title_bars", true);
+}
+
+void InterfaceSettings::setThemedTitleBars(bool b)
+{
+  set(m_Settings, "Settings", "themed_title_bars", b);
+}
+
+bool InterfaceSettings::themedCommandLinks() const
+{
+  return get<bool>(m_Settings, "Settings", "themed_command_links", true);
+}
+
+void InterfaceSettings::setThemedCommandLinks(bool b)
+{
+  set(m_Settings, "Settings", "themed_command_links", b);
+}
+
 bool InterfaceSettings::lockGUI() const
 {
   return get<bool>(m_Settings, "Settings", "lock_gui", true);

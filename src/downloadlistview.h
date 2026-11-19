@@ -83,6 +83,8 @@ signals:
   void queryInfoMd5(int index);
   void removeDownload(int index, bool deleteFile);
   void removeDownloadPermanently(int index);
+  void removeDownloadList(QList<int> indices, bool deleteFile, bool recycle);
+  void restoreDownloadList(QList<int> indices);
   void restoreDownload(int index);
   void cancelDownload(int index);
   void pauseDownload(int index);
@@ -95,6 +97,9 @@ signals:
 protected:
   void keyPressEvent(QKeyEvent* event) override;
 
+private:
+  QList<int> selectedDownloadRows(bool paused) const;
+
 private slots:
   void onDoubleClick(const QModelIndex& index);
   void onCustomContextMenu(const QPoint& point);
@@ -102,6 +107,9 @@ private slots:
 
   void issueInstall(int index);
   void issueDelete(int index);
+  void issueDeleteSelected(const QList<int>& rows);
+  void issueHideSelected(const QList<int>& rows);
+  void issueUnhideSelected(const QList<int>& rows);
   void issueRemoveFromView(int index);
   void issueRestoreToView(int index);
   void issueRestoreToViewAll();

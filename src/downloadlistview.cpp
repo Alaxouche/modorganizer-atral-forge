@@ -22,6 +22,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "downloadlist.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QDir>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMessageBox>
@@ -214,11 +215,62 @@ void DownloadListView::resizeEvent(QResizeEvent* event)
   qobject_cast<DownloadListHeader*>(header())->customResizeSections();
 }
 
+// the download rows of the selection, once each, that are finished (or, with
+// paused, paused or failed): what the actions on several downloads can take
+QList<int> DownloadListView::selectedDownloadRows(bool paused) const
+{
+  QList<int> rows;
+  const auto* proxy = qobject_cast<QSortFilterProxyModel*>(model());
+  if (proxy == nullptr || selectionModel() == nullptr) {
+    return rows;
+  }
+  for (const QModelIndex& index : selectionModel()->selectedRows()) {
+    const int row = proxy->mapToSource(index).row();
+    if (row < 0 || rows.contains(row)) {
+      continue;
+    }
+    const DownloadManager::DownloadState state = m_Manager->getState(row);
+    if (state >= DownloadManager::STATE_READY ||
+        (paused && (state == DownloadManager::STATE_PAUSED ||
+                    state == DownloadManager::STATE_ERROR))) {
+      rows.append(row);
+    }
+  }
+  return rows;
+}
+
 void DownloadListView::onCustomContextMenu(const QPoint& point)
 {
   QMenu menu(this);
   QModelIndex index = indexAt(point);
   bool hidden       = false;
+
+  // several downloads selected, the clicked one among them: actions on all of them
+  if (index.isValid() && selectionModel()->isRowSelected(index.row(), index.parent())) {
+    const QList<int> deletable = selectedDownloadRows(true);
+    if (deletable.size() > 1) {
+      const QList<int> finished = selectedDownloadRows(false);
+      QList<int> shown, hiddenRows;
+      for (const int row : finished) {
+        (m_Manager->isHidden(row) ? hiddenRows : shown).append(row);
+      }
+
+      menu.addAction(tr("Delete %1 Selected Downloads...").arg(deletable.size()), [=] {
+        issueDeleteSelected(deletable);
+      });
+      if (!shown.isEmpty()) {
+        menu.addAction(tr("Hide %1 Selected").arg(shown.size()), [=] {
+          issueHideSelected(shown);
+        });
+      }
+      if (!hiddenRows.isEmpty()) {
+        menu.addAction(tr("Un-Hide %1 Selected").arg(hiddenRows.size()), [=] {
+          issueUnhideSelected(hiddenRows);
+        });
+      }
+      menu.addSeparator();
+    }
+  }
 
   try {
     if (index.row() >= 0) {
@@ -326,6 +378,15 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
 
 void DownloadListView::keyPressEvent(QKeyEvent* event)
 {
+  if (event->key() == Qt::Key_Delete && selectionModel()->hasSelection()) {
+    const QList<int> rows = selectedDownloadRows(true);
+    if (rows.size() > 1) {
+      issueDeleteSelected(rows);
+      QTreeView::keyPressEvent(event);
+      return;
+    }
+  }
+
   if (selectionModel()->hasSelection()) {
     const int row = qobject_cast<QSortFilterProxyModel*>(model())
                         ->mapToSource(currentIndex())
@@ -374,8 +435,8 @@ void DownloadListView::issueQueryInfoMd5(int index)
 void DownloadListView::issueDelete(int index)
 {
   const auto r = MOBase::TaskDialog(this, tr("Delete download"))
-                     .main("Are you sure you want to delete this download?")
-                     .content(m_Manager->getFilePath(index))
+                     .main(tr("Are you sure you want to delete this download?"))
+                     .content(QDir::toNativeSeparators(m_Manager->getFilePath(index)))
                      .icon(QMessageBox::Question)
                      .button({tr("Move to the Recycle Bin"), QMessageBox::Yes})
                      .button({tr("Delete permanently"), QMessageBox::Discard})
@@ -387,6 +448,49 @@ void DownloadListView::issueDelete(int index)
   } else if (r == QMessageBox::Discard) {
     emit removeDownloadPermanently(index);
   }
+}
+
+void DownloadListView::issueDeleteSelected(const QList<int>& rows)
+{
+  if (rows.isEmpty()) {
+    return;
+  }
+
+  // the files, as many as fit in the dialog, then how many more
+  constexpr int shownFiles = 10;
+  QStringList lines;
+  for (int i = 0; i < rows.size() && i < shownFiles; ++i) {
+    lines.append(QDir::toNativeSeparators(m_Manager->getFilePath(rows[i])));
+  }
+  if (rows.size() > shownFiles) {
+    lines.append(tr("... and %1 more").arg(rows.size() - shownFiles));
+  }
+
+  const auto r =
+      MOBase::TaskDialog(this, tr("Delete downloads"))
+          .main(tr("Are you sure you want to delete these %1 downloads?").arg(rows.size()))
+          .content(lines.join("\n"))
+          .icon(QMessageBox::Question)
+          .button({tr("Move to the Recycle Bin"), QMessageBox::Yes})
+          .button({tr("Delete permanently"), QMessageBox::Discard})
+          .button({tr("Cancel"), QMessageBox::Cancel})
+          .exec();
+
+  if (r == QMessageBox::Yes) {
+    emit removeDownloadList(rows, true, true);
+  } else if (r == QMessageBox::Discard) {
+    emit removeDownloadList(rows, true, false);
+  }
+}
+
+void DownloadListView::issueHideSelected(const QList<int>& rows)
+{
+  emit removeDownloadList(rows, false, false);
+}
+
+void DownloadListView::issueUnhideSelected(const QList<int>& rows)
+{
+  emit restoreDownloadList(rows);
 }
 
 void DownloadListView::issueRemoveFromView(int index)

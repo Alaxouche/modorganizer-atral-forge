@@ -34,9 +34,12 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "settings.h"
 #include "shared/appconfig.h"
 #include "shared/util.h"
+#include "themefixes.h"
 #include "thread_utils.h"
 #include "tutorialmanager.h"
+#include <QCommandLinkButton>
 #include <QDebug>
+#include <atomic>
 #include <QFile>
 #include <QPainter>
 #include <QProxyStyle>
@@ -60,12 +63,193 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 using namespace MOBase;
 using namespace MOShared;
 
-// style proxy that changes the appearance of drop indicators
+namespace themefixes
+{
+namespace
+{
+  std::atomic<bool> g_titleBars{true};
+  std::atomic<bool> g_commandLinks{true};
+
+  // marks a window whose title bar was colored, with the colors given
+  constexpr const char* titleBarProperty = "_mo2_titleBarColors";
+
+  // DwmSetWindowAttribute, loaded at the first use: dwmapi.dll is not linked
+  using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  DwmSetWindowAttributeFn dwmSetWindowAttribute()
+  {
+    static const DwmSetWindowAttributeFn fn = [] {
+      const HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+      return dwm != nullptr ? reinterpret_cast<DwmSetWindowAttributeFn>(
+                                  GetProcAddress(dwm, "DwmSetWindowAttribute"))
+                            : nullptr;
+    }();
+    return fn;
+  }
+
+  // DWMWINDOWATTRIBUTE values, from the Windows 11 SDK
+  constexpr DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_ = 20;
+  constexpr DWORD DWMWA_CAPTION_COLOR_           = 35;
+  constexpr DWORD DWMWA_TEXT_COLOR_              = 36;
+  constexpr DWORD DWMWA_COLOR_DEFAULT_           = 0xFFFFFFFF;
+
+  COLORREF colorRef(const QColor& c)
+  {
+    return RGB(c.red(), c.green(), c.blue());
+  }
+
+  bool hasTitleBar(const QWidget* w)
+  {
+    if (!w->isWindow() || !w->testAttribute(Qt::WA_WState_Created)) {
+      return false;
+    }
+    switch (w->windowType()) {
+    case Qt::Popup:
+    case Qt::ToolTip:
+    case Qt::SplashScreen:
+    case Qt::Desktop:
+    case Qt::SubWindow:
+      return false;
+    default:
+      return !w->windowFlags().testFlag(Qt::FramelessWindowHint);
+    }
+  }
+
+  void setTitleBar(QWidget* w, bool themed)
+  {
+    const auto set = dwmSetWindowAttribute();
+    if (set == nullptr || !hasTitleBar(w)) {
+      return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(w->internalWinId());
+    if (hwnd == nullptr) {
+      return;
+    }
+
+    if (!themed) {
+      if (!w->property(titleBarProperty).isValid()) {
+        return;
+      }
+      const DWORD color = DWMWA_COLOR_DEFAULT_;
+      const BOOL dark   = FALSE;
+      set(hwnd, DWMWA_CAPTION_COLOR_, &color, sizeof(color));
+      set(hwnd, DWMWA_TEXT_COLOR_, &color, sizeof(color));
+      set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_, &dark, sizeof(dark));
+      w->setProperty(titleBarProperty, QVariant());
+      return;
+    }
+
+    const QPalette& palette = w->palette();
+    const QColor back       = palette.color(QPalette::Active, QPalette::Window);
+    const QColor text       = palette.color(QPalette::Active, QPalette::WindowText);
+    const QString applied   = back.name() + text.name();
+    if (w->property(titleBarProperty).toString() == applied) {
+      return;
+    }
+
+    const BOOL dark        = back.lightness() < 128 ? TRUE : FALSE;
+    const COLORREF caption = colorRef(back);
+    const COLORREF title   = colorRef(text);
+    set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_, &dark, sizeof(dark));
+    set(hwnd, DWMWA_CAPTION_COLOR_, &caption, sizeof(caption));
+    set(hwnd, DWMWA_TEXT_COLOR_, &title, sizeof(title));
+    w->setProperty(titleBarProperty, applied);
+  }
+
+  // colors the title bars of the windows as they are shown and when their palette or
+  // style change (a theme change restyles every window)
+  class WindowWatcher : public QObject
+  {
+  public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+      switch (event->type()) {
+      case QEvent::Show:
+      case QEvent::PaletteChange:
+      case QEvent::StyleChange:
+      case QEvent::WinIdChange:
+        if (g_titleBars && object->isWidgetType()) {
+          auto* w = static_cast<QWidget*>(object);
+          if (w->isWindow()) {
+            setTitleBar(w, true);
+          }
+        }
+        break;
+      default:
+        break;
+      }
+      return false;
+    }
+  };
+
+}  // namespace
+
+void setTitleBars(bool on)
+{
+  g_titleBars = on;
+  for (QWidget* w : QApplication::topLevelWidgets()) {
+    setTitleBar(w, on);
+  }
+}
+
+void setCommandLinks(bool on)
+{
+  if (g_commandLinks.exchange(on) == on) {
+    return;
+  }
+  for (QWidget* w : QApplication::allWidgets()) {
+    if (qobject_cast<QCommandLinkButton*>(w) != nullptr) {
+      w->update();
+    }
+  }
+}
+
+bool commandLinks()
+{
+  return g_commandLinks;
+}
+
+void install(QApplication& app)
+{
+  app.installEventFilter(new WindowWatcher(&app));
+}
+
+}  // namespace themefixes
+
+// style proxy that changes the appearance of drop indicators and, with dark themes, the
+// text color of command link buttons (themefixes.h)
 //
 class ProxyStyle : public QProxyStyle
 {
 public:
   ProxyStyle(QStyle* baseStyle = 0) : QProxyStyle(baseStyle) {}
+
+  // QCommandLinkButton draws its title and description through this. Under the
+  // windowsvista style its palette holds a dark blue for the active state and a blue for
+  // hovering, set when the style polished it, and the color it passes fades towards the
+  // one wanted at each repaint. Its inactive colors are still the theme's: when the
+  // theme's button text is lighter than the button, the text is drawn in that color.
+  void drawItemText(QPainter* painter, const QRect& rect, int flags, const QPalette& pal,
+                    bool enabled, const QString& text,
+                    QPalette::ColorRole textRole) const override
+  {
+    if (enabled && textRole == QPalette::ButtonText && painter != nullptr &&
+        themefixes::commandLinks()) {
+      if (const auto* button = dynamic_cast<const QCommandLinkButton*>(painter->device())) {
+        const QPalette& own = button->palette();
+        const QColor themed = own.color(QPalette::Inactive, QPalette::ButtonText);
+        const QColor back   = own.color(QPalette::Inactive, QPalette::Button);
+        if (themed.lightness() > back.lightness()) {
+          QPalette fixed(pal);
+          fixed.setColor(QPalette::ButtonText, themed);
+          QProxyStyle::drawItemText(painter, rect, flags, fixed, enabled, text, textRole);
+          return;
+        }
+      }
+    }
+    QProxyStyle::drawItemText(painter, rect, flags, pal, enabled, text, textRole);
+  }
 
   void drawPrimitive(PrimitiveElement element, const QStyleOption* option,
                      QPainter* painter, const QWidget* widget) const override
@@ -161,6 +345,8 @@ MOApplication::MOApplication(int& argc, char** argv) : QApplication(argc, argv)
   m_defaultStyle = "windowsvista";
   updateStyle(m_defaultStyle);
   addDllsToPath();
+
+  themefixes::install(*this);
 }
 
 OrganizerCore& MOApplication::core()
@@ -230,6 +416,8 @@ int MOApplication::setup(MOMultiProcess& multiProcess, bool forceSelect)
   // loading settings
   m_settings.reset(new Settings(m_instance->iniPath(), true));
   log::getDefault().setLevel(m_settings->diagnostics().logLevel());
+  themefixes::setTitleBars(m_settings->interface().themedTitleBars());
+  themefixes::setCommandLinks(m_settings->interface().themedCommandLinks());
   log::debug("using ini at '{}'", m_settings->filename());
 
   OrganizerCore::setGlobalCoreDumpType(m_settings->diagnostics().coreDumpType());
