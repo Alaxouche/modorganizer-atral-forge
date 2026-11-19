@@ -85,6 +85,7 @@ signals:
   void removeDownloadPermanently(int index);
   void removeDownloadList(QList<int> indices, bool deleteFile, bool recycle);
   void restoreDownloadList(QList<int> indices);
+  void markUnusedDownloads();
   void restoreDownload(int index);
   void cancelDownload(int index);
   void pauseDownload(int index);

@@ -1827,6 +1827,25 @@ DownloadManager::installedArchivesOf(const std::set<std::pair<int, int>>& nexusF
   return archives;
 }
 
+std::vector<DownloadManager::InstalledArchive> DownloadManager::installedArchives() const
+{
+  std::vector<InstalledArchive> archives;
+  constexpr std::wstring_view metaSuffix = L".meta";
+  const QString folder = QDir::fromNativeSeparators(m_OutputDirectory) + "/";
+  for (const auto& [lowerName, cached] : m_MetaCache) {
+    if (!cached.data.installed || cached.data.uninstalled ||
+        !lowerName.ends_with(metaSuffix)) {
+      continue;
+    }
+    const QString archive = QString::fromStdWString(
+        lowerName.substr(0, lowerName.size() - metaSuffix.size()));
+    if (QFile::exists(folder + archive)) {
+      archives.push_back({archive, cached.data.modID, cached.data.fileID});
+    }
+  }
+  return archives;
+}
+
 QString DownloadManager::getDownloadFileName(const QString& baseName, bool rename) const
 {
   QString fullPath = m_OutputDirectory + "/" + MOBase::sanitizeFileName(baseName);

@@ -440,6 +440,19 @@ public:
    **/
   QStringList installedArchivesOf(const std::set<std::pair<int, int>>& nexusFiles) const;
 
+  struct InstalledArchive
+  {
+    QString name;  // in the downloads folder, lower case
+    int modID;
+    int fileID;
+  };
+
+  /**
+   * @brief every archive of the downloads folder, hidden ones included, whose .meta says
+   *  installed and not uninstalled
+   **/
+  std::vector<InstalledArchive> installedArchives() const;
+
   /**
    * @brief refreshes the list of downloads
    */

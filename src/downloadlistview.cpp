@@ -355,6 +355,9 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
   menu.addAction(tr("Delete All Downloads..."), [=] {
     issueDeleteAll();
   });
+  menu.addAction(tr("Mark Unused Downloads as Uninstalled..."), [=] {
+    emit markUnusedDownloads();
+  });
 
   menu.addSeparator();
   if (!hidden) {

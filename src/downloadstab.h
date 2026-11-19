@@ -34,6 +34,10 @@ private:
 
   void refresh();
   void resumeDownload(int downloadIndex);
+
+  // the downloads marked installed that nothing installed comes from any more
+  // (unuseddownloads.h), marked uninstalled once confirmed
+  void markUnusedDownloads();
 };
 
 #endif  // MODORGANIZER_DOWNLOADTAB_INCLUDED
