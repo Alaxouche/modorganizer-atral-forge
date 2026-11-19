@@ -861,9 +861,14 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
     std::string skippedPrefix;
 
     // the node of the directory the last file went to: the files of a directory come
-    // one after the other, and need not be looked up from the root each
+    // one after the other, and need not be looked up from the root each. The node is in
+    // the shared memory of the tree, which is replaced by a larger block when it is full
+    // (any insertion can do that, a directory's as well): it is only used while the
+    // tree's root is the one it was found under, and found again after a directory was
+    // added. Using it after the block was replaced crashed MO2 while linking the VFS.
     std::string currentDirU8;
-    usvfs::RedirectionTree* currentDir = nullptr;
+    usvfs::RedirectionTree* currentDir     = nullptr;
+    const usvfs::RedirectionTree* currentRoot = nullptr;
 
     for (LPCWSTR entry = listing; *entry != L'\0'; entry += wcslen(entry) + 1) {
       std::string relative = ush::string_cast<std::string>(entry, ush::CodePage::UTF8);
@@ -915,6 +920,8 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
             destinationDir, usvfs::RedirectionDataLocal(sourceDirU8 + nameU8 + "\\"),
             usvfs::shared::FLAG_DIRECTORY | convertRedirectionFlags(flags),
             (flags & LINKFLAG_CREATETARGET) != 0);
+        currentDirU8.clear();
+        currentDir = nullptr;
       } else {
         if (fileNameInSkipSuffixes(nameU8, skipFileSuffixes)) {
           if (flags & LINKFLAG_FAILIFSKIPPED) {
@@ -926,8 +933,9 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
         // the same arguments as the static link, which passes true where addFile takes
         // the node flags
         auto& table = context->redirectionTable();
-        if (destinationDirU8 != currentDirU8) {
+        if (destinationDirU8 != currentDirU8 || table.get() != currentRoot) {
           currentDirU8 = destinationDirU8;
+          currentRoot  = table.get();
           auto node    = table->findNode(bfs::path(ush::string_cast<std::wstring>(
               destinationDirU8.substr(0, destinationDirU8.size() - 1), ush::CodePage::UTF8)));
           currentDir   = node.get() != nullptr ? node.get().get() : nullptr;
