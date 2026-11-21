@@ -306,6 +306,15 @@ void ModListView::invalidateFilter()
   m_sortProxy->invalidate();
 }
 
+void ModListView::setFilterText(const QString& text, bool showAuthors)
+{
+  if (showAuthors && header()->isSectionHidden(ModList::COL_AUTHOR)) {
+    header()->setSectionHidden(ModList::COL_AUTHOR, false);
+    m_sortProxy->setColumnVisible(ModList::COL_AUTHOR, true);
+  }
+  ui.filter->setText(text);
+}
+
 void ModListView::setFilterCriteria(
     const std::vector<ModListSortProxy::Criteria>& criteria)
 {

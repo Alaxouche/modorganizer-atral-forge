@@ -260,6 +260,8 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
       }
     } else if (column == COL_NOTES) {
       return modInfo->comments();
+    } else if (column == COL_AUTHOR) {
+      return displayedAuthor(*modInfo);
     } else {
       return tr("invalid");
     }
@@ -278,7 +280,7 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
       }
     } else if (column == COL_VERSION) {
       return QVariant(Qt::AlignRight | Qt::AlignVCenter);
-    } else if (column == COL_NOTES) {
+    } else if (column == COL_NOTES || column == COL_AUTHOR) {
       return QVariant(Qt::AlignLeft | Qt::AlignVCenter);
     } else {
       return QVariant(Qt::AlignCenter | Qt::AlignVCenter);
@@ -379,7 +381,17 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
       return QVariant();
     }
   } else if (role == Qt::ToolTipRole) {
-    if (column == COL_FLAGS) {
+    if (column == COL_AUTHOR) {
+      if (!modInfo->authorsChecked().isValid()) {
+        return modInfo->nexusId() > 0 ? tr("Not asked to Nexus yet") : QVariant();
+      }
+      if (modInfo->author().isEmpty() && modInfo->uploader().isEmpty()) {
+        return tr("Nexus gave no author (the mod may be hidden or removed)");
+      }
+      return tr("Author: %1\nUploader: %2")
+          .arg(modInfo->author().isEmpty() ? tr("(none)") : modInfo->author())
+          .arg(modInfo->uploader().isEmpty() ? tr("(none)") : modInfo->uploader());
+    } else if (column == COL_FLAGS) {
       QString result;
 
       for (ModInfo::EFlag flag : modInfo->getFlags()) {
@@ -1291,9 +1303,16 @@ QString ModList::getColumnName(int column)
     return tr("Installation");
   case COL_NOTES:
     return tr("Notes");
+  case COL_AUTHOR:
+    return tr("Author");
   default:
     return tr("unknown");
   }
+}
+
+QString ModList::displayedAuthor(const ModInfo& mod)
+{
+  return mod.author().isEmpty() ? mod.uploader() : mod.author();
 }
 
 QString ModList::getColumnToolTip(int column) const
@@ -1335,6 +1354,9 @@ QString ModList::getColumnToolTip(int column) const
     return tr("Time this mod was installed");
   case COL_NOTES:
     return tr("User notes about the mod");
+  case COL_AUTHOR:
+    return tr("Author of the mod on Nexus (or its uploader when no author is given), "
+              "asked to Nexus for the mods installed from there");
   default:
     return tr("unknown");
   }

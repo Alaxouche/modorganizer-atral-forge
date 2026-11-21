@@ -1400,6 +1400,19 @@ If you disable this feature, MO will only display official DLCs this way. Please
                   </widget>
                  </item>
                  <item>
+                  <widget class="QCheckBox" name="authorQueriesBox">
+                   <property name="toolTip">
+                    <string>Asks Nexus, without your API key, for the author and uploader of the mods installed from Nexus that have none yet, for the Author column of the mod list. They are kept in each mod's meta.ini.</string>
+                   </property>
+                   <property name="text">
+                    <string>Ask Nexus for the authors of mods</string>
+                   </property>
+                   <property name="checked">
+                    <bool>true</bool>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
                   <widget class="QCheckBox" name="trackedBox">
                    <property name="text">
                     <string>Tracked Integration</string>

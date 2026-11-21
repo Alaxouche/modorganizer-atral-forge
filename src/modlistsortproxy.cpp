@@ -207,6 +207,26 @@ bool ModListSortProxy::lessThan(const QModelIndex& left, const QModelIndex& righ
         lt = comp < 0;
     }
   } break;
+  case ModList::COL_AUTHOR: {
+    const QString leftAuthor  = ModList::displayedAuthor(*leftMod);
+    const QString rightAuthor = ModList::displayedAuthor(*rightMod);
+    const int comp = QString::compare(leftAuthor, rightAuthor, Qt::CaseInsensitive);
+    if (comp != 0) {
+      if (leftAuthor.isEmpty()) {
+        lt = sortOrder() == Qt::DescendingOrder;
+      } else if (rightAuthor.isEmpty()) {
+        lt = sortOrder() == Qt::AscendingOrder;
+      } else {
+        lt = comp < 0;
+      }
+    } else {
+      const int names =
+          QString::compare(leftMod->name(), rightMod->name(), Qt::CaseInsensitive);
+      if (names != 0) {
+        lt = names < 0;
+      }
+    }
+  } break;
   case ModList::COL_NOTES: {
     QString leftComments  = leftMod->comments();
     QString rightComments = rightMod->comments();
@@ -455,6 +475,13 @@ bool ModListSortProxy::filterMatchesMod(ModInfo::Ptr info, bool enabled) const
         // search keyword in name
         if (m_EnabledColumns[ModList::COL_NAME] &&
             info->name().contains(currentKeyword, Qt::CaseInsensitive)) {
+          foundKeyword = true;
+        }
+
+        // Search by author or uploader
+        if (!foundKeyword && m_EnabledColumns[ModList::COL_AUTHOR] &&
+            (info->author().contains(currentKeyword, Qt::CaseInsensitive) ||
+             info->uploader().contains(currentKeyword, Qt::CaseInsensitive))) {
           foundKeyword = true;
         }
 

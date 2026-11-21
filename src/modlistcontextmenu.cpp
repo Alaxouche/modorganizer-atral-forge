@@ -441,6 +441,9 @@ void ModListContextMenu::addBackupActions(ModInfo::Ptr mod)
     addAction(tr("Visit on Nexus"), [=]() {
       m_actions.visitOnNexus(m_selected);
     });
+    addAction(tr("Open Bug Reports on Nexus"), [=]() {
+      m_actions.visitBugsOnNexus(m_selected);
+    });
   }
 
   const auto url = mod->parseCustomURL();
@@ -520,6 +523,26 @@ void ModListContextMenu::addRegularActions(ModInfo::Ptr mod)
   }
 
   addSeparator();
+
+  if (m_index.column() == ModList::COL_AUTHOR) {
+    const QString author = ModList::displayedAuthor(*mod);
+    if (!author.isEmpty()) {
+      addAction(tr("Show Mods by %1").arg(author), [=]() {
+        m_view->setFilterText(author, true);
+      });
+    }
+    if (mod->uploaderId() > 0) {
+      addAction(tr("Visit the Profile of %1").arg(mod->uploader()), [=]() {
+        m_actions.visitUploaderProfile(m_index);
+      });
+    }
+    if (mod->nexusId() > 0) {
+      addAction(tr("Ask Nexus for the Authors Again"), [=]() {
+        m_actions.queryAuthors(m_selected);
+      });
+    }
+    addSeparator();
+  }
 
   if (m_index.column() == ModList::COL_NOTES) {
     addAction(tr("Select Color..."), [=]() {
@@ -609,6 +632,9 @@ void ModListContextMenu::addRegularActions(ModInfo::Ptr mod)
   if (mod->nexusId() > 0) {
     addAction(tr("Visit on Nexus"), [=]() {
       m_actions.visitOnNexus(m_selected);
+    });
+    addAction(tr("Open Bug Reports on Nexus"), [=]() {
+      m_actions.visitBugsOnNexus(m_selected);
     });
   }
 

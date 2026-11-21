@@ -1937,6 +1937,16 @@ void NexusSettings::setEndorsementIntegration(bool b) const
   set(m_Settings, "Settings", "endorsement_integration", b);
 }
 
+bool NexusSettings::authorQueries() const
+{
+  return get<bool>(m_Settings, "Settings", "author_queries", true);
+}
+
+void NexusSettings::setAuthorQueries(bool b) const
+{
+  set(m_Settings, "Settings", "author_queries", b);
+}
+
 EndorsementState NexusSettings::endorsementState() const
 {
   return endorsementStateFromString(

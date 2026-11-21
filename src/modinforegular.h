@@ -318,6 +318,12 @@ public:
    * @return comments for this mod
    */
   virtual QString comments() const override;
+  QString author() const override { return m_Author; }
+  QString uploader() const override { return m_Uploader; }
+  int uploaderId() const override { return m_UploaderId; }
+  QDateTime authorsChecked() const override { return m_AuthorsChecked; }
+  void setAuthors(const QString& author, const QString& uploader, int uploaderId,
+                  const QDateTime& checked) override;
 
   /**
    * @return manually set notes for this mod
@@ -412,6 +418,10 @@ private:
   struct MetaData
   {
     QString comments;
+    QString author;
+    QString uploader;
+    int uploaderId;
+    QDateTime authorsChecked;
     QString notes;
     std::optional<QString> gameName;
     int nexusID;
@@ -508,6 +518,10 @@ private:
   QString m_InstallationFile;
   QStringList m_MergedInstallationFiles;
   QString m_Comments;
+  QString m_Author;
+  QString m_Uploader;
+  int m_UploaderId = 0;
+  QDateTime m_AuthorsChecked;
   QString m_Notes;
   QString m_NexusDescription;
   QString m_Repository;

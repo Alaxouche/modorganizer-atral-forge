@@ -504,6 +504,12 @@ public:
   bool endorsementIntegration() const;
   void setEndorsementIntegration(bool b) const;
 
+  // whether the authors of the mods installed from Nexus are asked to Nexus (without the
+  // API key) for the author column
+  //
+  bool authorQueries() const;
+  void setAuthorQueries(bool b) const;
+
   // returns the endorsement state of MO itself
   //
   EndorsementState endorsementState() const;

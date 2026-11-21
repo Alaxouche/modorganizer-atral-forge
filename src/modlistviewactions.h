@@ -90,6 +90,16 @@ public:
   void changeVersioningScheme(const QModelIndex& indices) const;
   void markConverted(const QModelIndexList& indices) const;
   void visitOnNexus(const QModelIndexList& indices) const;
+
+  // opens the bug reports tab of the mods' Nexus pages (Nexus gives no count of them to
+  // anyone not logged in, so there is no column for them)
+  void visitBugsOnNexus(const QModelIndexList& indices) const;
+
+  // opens the Nexus profile of a mod's uploader
+  void visitUploaderProfile(const QModelIndex& index) const;
+
+  // asks Nexus again for the authors of the mods
+  void queryAuthors(const QModelIndexList& indices) const;
   void visitWebPage(const QModelIndexList& indices) const;
   void visitNexusOrWebPage(const QModelIndexList& indices) const;
   void reinstallMod(const QModelIndex& index) const;

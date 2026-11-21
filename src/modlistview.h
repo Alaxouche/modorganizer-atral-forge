@@ -83,6 +83,10 @@ public:
   //
   ModListViewActions& actions() const;
 
+  // sets the text of the mod filter, showing the author column first when asked so
+  // that the filter searches it
+  void setFilterText(const QString& text, bool showAuthors = false);
+
   // retrieve the next/previous mod in the current view, the given index
   // should be a mod index (not a model row)
   //

@@ -30,11 +30,13 @@
 #include <QList>
 #include <QObject>
 #include <QSettings>
+#include <memory>
 #include <QString>
 #include <QStringList>
 #include <QThread>
 #include <QVariant>
 
+class NexusAuthors;
 class ModListSortProxy;
 class PluginListSortProxy;
 class Profile;
@@ -388,6 +390,7 @@ public:
       const QString& path,
       const std::function<bool(const MOBase::IOrganizer::FileInfo&)>& filter) const;
   DownloadManager* downloadManager();
+  NexusAuthors& nexusAuthors();
   PluginList* pluginList();
   ModList* modList();
   void refresh(bool saveChanges = true);
@@ -573,6 +576,8 @@ private:
   MOBase::MemoizedLocked<std::shared_ptr<const MOBase::IFileTree>> m_VirtualFileTree;
 
   DownloadManager m_DownloadManager;
+  std::unique_ptr<NexusAuthors> m_NexusAuthors;
+  bool m_AuthorsAsked = false;
   InstallationManager m_InstallationManager;
 
   QThread m_RefresherThread;

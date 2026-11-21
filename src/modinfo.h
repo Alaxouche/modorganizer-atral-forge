@@ -277,6 +277,16 @@ public:  // IModInterface implementations / Re-declaration
    */
   virtual QString comments() const = 0;
 
+  // the author and uploader of the mod on Nexus, as queried (NexusAuthors), the
+  // uploader's member id, and when they were last asked for
+  virtual QString author() const { return {}; }
+  virtual QString uploader() const { return {}; }
+  virtual int uploaderId() const { return 0; }
+  virtual QDateTime authorsChecked() const { return {}; }
+  virtual void setAuthors(const QString& author, const QString& uploader, int uploaderId,
+                          const QDateTime& checked)
+  {}
+
   /**
    * @return the notes for this mod, if any.
    */

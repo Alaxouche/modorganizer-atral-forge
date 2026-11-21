@@ -91,6 +91,11 @@ ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)
 
   MetaData meta;
   meta.comments = metaFile.value("comments", "").toString();
+  meta.author         = metaFile.value("author").toString();
+  meta.uploader       = metaFile.value("uploader").toString();
+  meta.uploaderId     = metaFile.value("uploaderId", 0).toInt();
+  meta.authorsChecked = QDateTime::fromString(
+      metaFile.value("authorsChecked").toString(), Qt::ISODate);
   meta.notes    = metaFile.value("notes", "").toString();
   if (metaFile.contains("gameName")) {
     meta.gameName = metaFile.value("gameName").toString();
@@ -188,6 +193,10 @@ std::vector<QString> ModInfoRegular::readIniTweakNames(QSettings& metaFile)
 void ModInfoRegular::applyMetaData(const MetaData& meta)
 {
   m_Comments                 = meta.comments;
+  m_Author                   = meta.author;
+  m_Uploader                 = meta.uploader;
+  m_UploaderId               = meta.uploaderId;
+  m_AuthorsChecked           = meta.authorsChecked;
   m_Notes                    = meta.notes;
   const QString tempGameName = meta.gameName.value_or(m_GameName);
   if (tempGameName.size())
@@ -426,6 +435,12 @@ void ModInfoRegular::saveMeta()
       metaFile.setValue("gameName", m_GameName);
       metaFile.setValue("modid", m_NexusID);
       metaFile.setValue("comments", m_Comments);
+      if (m_AuthorsChecked.isValid()) {
+        metaFile.setValue("author", m_Author);
+        metaFile.setValue("uploader", m_Uploader);
+        metaFile.setValue("uploaderId", m_UploaderId);
+        metaFile.setValue("authorsChecked", m_AuthorsChecked.toString(Qt::ISODate));
+      }
       metaFile.setValue("notes", m_Notes);
       metaFile.setValue("nexusDescription", m_NexusDescription);
       metaFile.setValue("url", m_CustomURL);
@@ -1101,6 +1116,16 @@ std::vector<QString> ModInfoRegular::getIniTweaks() const
     result.push_back(absolutePath().append("/INI Tweaks/").append(name));
   }
   return result;
+}
+
+void ModInfoRegular::setAuthors(const QString& author, const QString& uploader,
+                                int uploaderId, const QDateTime& checked)
+{
+  m_Author         = author;
+  m_Uploader       = uploader;
+  m_UploaderId     = uploaderId;
+  m_AuthorsChecked = checked;
+  saveMetaSoon();
 }
 
 QStringList ModInfoRegular::installationFiles() const

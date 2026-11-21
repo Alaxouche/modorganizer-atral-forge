@@ -16,6 +16,7 @@
 #include "messagedialog.h"
 #include "modlistsortproxy.h"
 #include "modrepositoryfileinfo.h"
+#include "nexusauthors.h"
 #include "nexusinterface.h"
 #include "nxmaccessmanager.h"
 #include "plugincontainer.h"
@@ -879,6 +880,9 @@ OrganizerCore::doInstall(const QString& archivePath, GuessedValue<QString> modNa
       reportError(tr("mod not found: %1").arg(qUtf8Printable(modName)));
     }
     emit modInstalled(modName);
+    QTimer::singleShot(2000, this, [this] {
+      nexusAuthors().queryMissing();
+    });
     return {modIndex, modInfo};
   } else {
     if (result.result() == MOBase::IPluginInstaller::RESULT_CATEGORYREQUESTED) {
@@ -1768,7 +1772,24 @@ void OrganizerCore::onDirectoryRefreshed()
 
   emit directoryStructureReady();
 
+  // the authors of the mods installed from Nexus, once a session, a little after the
+  // start so that it does not compete with it
+  if (!m_AuthorsAsked) {
+    m_AuthorsAsked = true;
+    QTimer::singleShot(15000, this, [this] {
+      nexusAuthors().queryMissing();
+    });
+  }
+
   log::debug("refresh done");
+}
+
+NexusAuthors& OrganizerCore::nexusAuthors()
+{
+  if (!m_NexusAuthors) {
+    m_NexusAuthors = std::make_unique<NexusAuthors>(*this);
+  }
+  return *m_NexusAuthors;
 }
 
 void OrganizerCore::clearCaches(std::vector<unsigned int> const& indices) const

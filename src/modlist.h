@@ -91,7 +91,8 @@ public:
     COL_INSTALLTIME,
     COL_PRIORITY,
     COL_NOTES,
-    COL_LASTCOLUMN = COL_NOTES,
+    COL_AUTHOR,
+    COL_LASTCOLUMN = COL_AUTHOR,
   };
 
   using SignalModInstalled    = boost::signals2::signal<void(MOBase::IModInterface*)>;
@@ -132,6 +133,9 @@ public:
 
   void notifyChange(int rowStart, int rowEnd = -1);
   static QString getColumnName(int column);
+
+  // what the author column shows: the author, or the uploader when Nexus gives none
+  static QString displayedAuthor(const ModInfo& mod);
 
   void changeModPriority(int sourceIndex, int newPriority);
   void changeModPriority(std::vector<int> sourceIndices, int newPriority);

@@ -24,6 +24,7 @@
 #include "modlistview.h"
 #include "nexusinterface.h"
 #include "nxmaccessmanager.h"
+#include "nexusauthors.h"
 #include "organizercore.h"
 #include "overwriteinfodialog.h"
 #include "pluginlistview.h"
@@ -894,6 +895,46 @@ void ModListViewActions::visitOnNexus(const QModelIndexList& indices) const
       log::error("mod '{}' has no nexus id", info->name());
     }
   }
+}
+
+void ModListViewActions::visitBugsOnNexus(const QModelIndexList& indices) const
+{
+  if (indices.size() > 10) {
+    if (QMessageBox::question(m_parent, tr("Opening Nexus Links"),
+                              tr("You are trying to open %1 links to Nexus Mods.  Are "
+                                 "you sure you want to do this?")
+                                  .arg(indices.size()),
+                              QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
+      return;
+    }
+  }
+
+  for (auto& idx : indices) {
+    ModInfo::Ptr info = ModInfo::getByIndex(idx.data(ModList::IndexRole).toInt());
+    if (info->nexusId() > 0) {
+      shell::Open(QUrl(NexusInterface::instance().getModURL(info->nexusId(),
+                                                            info->gameName()) +
+                       "?tab=bugs"));
+    }
+  }
+}
+
+void ModListViewActions::visitUploaderProfile(const QModelIndex& index) const
+{
+  ModInfo::Ptr info = ModInfo::getByIndex(index.data(ModList::IndexRole).toInt());
+  if (info->uploaderId() > 0) {
+    shell::Open(
+        QUrl(QString("https://www.nexusmods.com/users/%1").arg(info->uploaderId())));
+  }
+}
+
+void ModListViewActions::queryAuthors(const QModelIndexList& indices) const
+{
+  std::vector<unsigned int> mods;
+  for (auto& idx : indices) {
+    mods.push_back(idx.data(ModList::IndexRole).toUInt());
+  }
+  m_core.nexusAuthors().query(mods, true);
 }
 
 void ModListViewActions::visitWebPage(const QModelIndexList& indices) const
