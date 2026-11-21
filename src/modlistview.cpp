@@ -1022,6 +1022,9 @@ void ModListView::onDoubleClicked(const QModelIndex& index)
     }
   } else if (hasCollapsibleSeparators() && modInfo->isSeparator()) {
     setExpanded(index, !isExpanded(index));
+  } else if (index.column() == ModList::COL_BUGS && modInfo->nexusId() > 0) {
+    // the bug reports themselves
+    actions().visitBugsOnNexus({indexViewToModel(index)});
   } else {
     try {
       auto tab = ModInfoTabIDs::None;

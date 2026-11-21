@@ -92,7 +92,8 @@ public:
     COL_PRIORITY,
     COL_NOTES,
     COL_AUTHOR,
-    COL_LASTCOLUMN = COL_AUTHOR,
+    COL_BUGS,
+    COL_LASTCOLUMN = COL_BUGS,
   };
 
   using SignalModInstalled    = boost::signals2::signal<void(MOBase::IModInterface*)>;
@@ -136,6 +137,10 @@ public:
 
   // what the author column shows: the author, or the uploader when Nexus gives none
   static QString displayedAuthor(const ModInfo& mod);
+
+  // the Bugs column of a mod: its count of bug reports on Nexus, "-" when they are
+  // turned off, empty when not read
+  static QString displayedBugs(const ModInfo& mod);
 
   void changeModPriority(int sourceIndex, int newPriority);
   void changeModPriority(std::vector<int> sourceIndices, int newPriority);

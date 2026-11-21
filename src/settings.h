@@ -510,6 +510,12 @@ public:
   bool authorQueries() const;
   void setAuthorQueries(bool b) const;
 
+  // whether the count of bug reports of every mod installed from Nexus is read from its
+  // page in the background (off by default), for the Bugs column of the mod list
+  //
+  bool bugChecks() const;
+  void setBugChecks(bool b) const;
+
   // returns the endorsement state of MO itself
   //
   EndorsementState endorsementState() const;

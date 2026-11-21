@@ -294,6 +294,7 @@ NexusSettingsTab::NexusSettingsTab(Settings& s, SettingsDialog& d) : SettingsTab
 {
   ui->endorsementBox->setChecked(settings().nexus().endorsementIntegration());
   ui->authorQueriesBox->setChecked(settings().nexus().authorQueries());
+  ui->bugChecksBox->setChecked(settings().nexus().bugChecks());
   ui->trackedBox->setChecked(settings().nexus().trackedIntegration());
   ui->categoryMappingsBox->setChecked(settings().nexus().categoryMappings());
   ui->hideAPICounterBox->setChecked(settings().interface().hideAPICounter());
@@ -361,6 +362,7 @@ void NexusSettingsTab::update()
 {
   settings().nexus().setEndorsementIntegration(ui->endorsementBox->isChecked());
   settings().nexus().setAuthorQueries(ui->authorQueriesBox->isChecked());
+  settings().nexus().setBugChecks(ui->bugChecksBox->isChecked());
   settings().nexus().setTrackedIntegration(ui->trackedBox->isChecked());
   settings().nexus().setCategoryMappings(ui->categoryMappingsBox->isChecked());
   settings().interface().setHideAPICounter(ui->hideAPICounterBox->isChecked());

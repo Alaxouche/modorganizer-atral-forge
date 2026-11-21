@@ -324,6 +324,9 @@ public:
   QDateTime authorsChecked() const override { return m_AuthorsChecked; }
   void setAuthors(const QString& author, const QString& uploader, int uploaderId,
                   const QDateTime& checked) override;
+  int bugReports() const override { return m_BugReports; }
+  QDateTime bugsChecked() const override { return m_BugsChecked; }
+  void setBugReports(int count, const QDateTime& checked) override;
 
   /**
    * @return manually set notes for this mod
@@ -422,6 +425,8 @@ private:
     QString uploader;
     int uploaderId;
     QDateTime authorsChecked;
+    int bugReports;
+    QDateTime bugsChecked;
     QString notes;
     std::optional<QString> gameName;
     int nexusID;
@@ -522,6 +527,8 @@ private:
   QString m_Uploader;
   int m_UploaderId = 0;
   QDateTime m_AuthorsChecked;
+  int m_BugReports = 0;
+  QDateTime m_BugsChecked;
   QString m_Notes;
   QString m_NexusDescription;
   QString m_Repository;

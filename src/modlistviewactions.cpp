@@ -25,6 +25,7 @@
 #include "nexusinterface.h"
 #include "nxmaccessmanager.h"
 #include "nexusauthors.h"
+#include "nexusbugs.h"
 #include "organizercore.h"
 #include "overwriteinfodialog.h"
 #include "pluginlistview.h"
@@ -935,6 +936,31 @@ void ModListViewActions::queryAuthors(const QModelIndexList& indices) const
     mods.push_back(idx.data(ModList::IndexRole).toUInt());
   }
   m_core.nexusAuthors().query(mods, true);
+}
+
+void ModListViewActions::checkBugReports(const QModelIndexList& indices) const
+{
+  constexpr std::size_t most = 50;
+  std::vector<unsigned int> mods;
+  for (auto& idx : indices) {
+    const unsigned int index = idx.data(ModList::IndexRole).toUInt();
+    if (index < ModInfo::getNumMods() && ModInfo::getByIndex(index)->nexusId() > 0) {
+      mods.push_back(index);
+    }
+  }
+  if (mods.size() > most) {
+    if (QMessageBox::question(
+            m_parent, tr("Checking Bug Reports"),
+            tr("%1 mods are selected. Their Nexus pages are read one every 2 seconds, so "
+               "only the first %2 are checked. Go on?")
+                .arg(mods.size())
+                .arg(most),
+            QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
+      return;
+    }
+    mods.resize(most);
+  }
+  m_core.nexusBugs().check(mods);
 }
 
 void ModListViewActions::visitWebPage(const QModelIndexList& indices) const

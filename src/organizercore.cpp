@@ -17,6 +17,7 @@
 #include "modlistsortproxy.h"
 #include "modrepositoryfileinfo.h"
 #include "nexusauthors.h"
+#include "nexusbugs.h"
 #include "nexusinterface.h"
 #include "nxmaccessmanager.h"
 #include "plugincontainer.h"
@@ -1779,6 +1780,12 @@ void OrganizerCore::onDirectoryRefreshed()
     QTimer::singleShot(15000, this, [this] {
       nexusAuthors().queryMissing();
     });
+    // the bug reports in the background, when enabled, after that
+    QTimer::singleShot(60000, this, [this] {
+      if (m_Settings.nexus().bugChecks()) {
+        nexusBugs().checkStale();
+      }
+    });
   }
 
   log::debug("refresh done");
@@ -1790,6 +1797,14 @@ NexusAuthors& OrganizerCore::nexusAuthors()
     m_NexusAuthors = std::make_unique<NexusAuthors>(*this);
   }
   return *m_NexusAuthors;
+}
+
+NexusBugs& OrganizerCore::nexusBugs()
+{
+  if (!m_NexusBugs) {
+    m_NexusBugs = std::make_unique<NexusBugs>(*this);
+  }
+  return *m_NexusBugs;
 }
 
 void OrganizerCore::clearCaches(std::vector<unsigned int> const& indices) const

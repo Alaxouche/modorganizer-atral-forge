@@ -262,6 +262,8 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
       return modInfo->comments();
     } else if (column == COL_AUTHOR) {
       return displayedAuthor(*modInfo);
+    } else if (column == COL_BUGS) {
+      return displayedBugs(*modInfo);
     } else {
       return tr("invalid");
     }
@@ -381,7 +383,25 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
       return QVariant();
     }
   } else if (role == Qt::ToolTipRole) {
-    if (column == COL_AUTHOR) {
+    if (column == COL_BUGS) {
+      const QDateTime checked = modInfo->bugsChecked();
+      if (!checked.isValid()) {
+        return modInfo->nexusId() > 0
+                   ? tr("Not read yet: right-click > Check Bug Reports on Nexus")
+                   : QVariant();
+      }
+      const QString when = QLocale().toString(checked.toLocalTime(), QLocale::ShortFormat);
+      if (modInfo->bugReports() == -1) {
+        return tr("The author turned bug reports off\nRead on %1").arg(when);
+      }
+      if (modInfo->bugReports() < 0) {
+        return tr("Nexus did not show the page of the mod (removed, hidden, or adult "
+                  "content)\nRead on %1")
+            .arg(when);
+      }
+      return tr("%n bug report(s) on Nexus\nRead on %1", "", modInfo->bugReports())
+          .arg(when);
+    } else if (column == COL_AUTHOR) {
       if (!modInfo->authorsChecked().isValid()) {
         return modInfo->nexusId() > 0 ? tr("Not asked to Nexus yet") : QVariant();
       }
@@ -1305,6 +1325,8 @@ QString ModList::getColumnName(int column)
     return tr("Notes");
   case COL_AUTHOR:
     return tr("Author");
+  case COL_BUGS:
+    return tr("Bugs");
   default:
     return tr("unknown");
   }
@@ -1313,6 +1335,17 @@ QString ModList::getColumnName(int column)
 QString ModList::displayedAuthor(const ModInfo& mod)
 {
   return mod.author().isEmpty() ? mod.uploader() : mod.author();
+}
+
+QString ModList::displayedBugs(const ModInfo& mod)
+{
+  if (!mod.bugsChecked().isValid()) {
+    return {};
+  }
+  if (mod.bugReports() == -1) {
+    return QString("-");
+  }
+  return mod.bugReports() < 0 ? QString("?") : QString::number(mod.bugReports());
 }
 
 QString ModList::getColumnToolTip(int column) const
@@ -1357,6 +1390,10 @@ QString ModList::getColumnToolTip(int column) const
   case COL_AUTHOR:
     return tr("Author of the mod on Nexus (or its uploader when no author is given), "
               "asked to Nexus for the mods installed from there");
+  case COL_BUGS:
+    return tr("Count of bug reports on the Nexus page of the mod (\"-\": turned off "
+              "by the author, \"?\": no page of the mod), read with right-click > "
+              "Check Bug Reports on Nexus, or in the background when enabled in Settings > Nexus");
   default:
     return tr("unknown");
   }

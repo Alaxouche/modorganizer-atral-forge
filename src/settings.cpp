@@ -1947,6 +1947,16 @@ void NexusSettings::setAuthorQueries(bool b) const
   set(m_Settings, "Settings", "author_queries", b);
 }
 
+bool NexusSettings::bugChecks() const
+{
+  return get<bool>(m_Settings, "Settings", "bug_checks", false);
+}
+
+void NexusSettings::setBugChecks(bool b) const
+{
+  set(m_Settings, "Settings", "bug_checks", b);
+}
+
 EndorsementState NexusSettings::endorsementState() const
 {
   return endorsementStateFromString(

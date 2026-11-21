@@ -96,6 +96,9 @@ ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)
   meta.uploaderId     = metaFile.value("uploaderId", 0).toInt();
   meta.authorsChecked = QDateTime::fromString(
       metaFile.value("authorsChecked").toString(), Qt::ISODate);
+  meta.bugReports  = metaFile.value("bugReports", 0).toInt();
+  meta.bugsChecked = QDateTime::fromString(metaFile.value("bugsChecked").toString(),
+                                           Qt::ISODate);
   meta.notes    = metaFile.value("notes", "").toString();
   if (metaFile.contains("gameName")) {
     meta.gameName = metaFile.value("gameName").toString();
@@ -197,6 +200,8 @@ void ModInfoRegular::applyMetaData(const MetaData& meta)
   m_Uploader                 = meta.uploader;
   m_UploaderId               = meta.uploaderId;
   m_AuthorsChecked           = meta.authorsChecked;
+  m_BugReports               = meta.bugReports;
+  m_BugsChecked              = meta.bugsChecked;
   m_Notes                    = meta.notes;
   const QString tempGameName = meta.gameName.value_or(m_GameName);
   if (tempGameName.size())
@@ -440,6 +445,10 @@ void ModInfoRegular::saveMeta()
         metaFile.setValue("uploader", m_Uploader);
         metaFile.setValue("uploaderId", m_UploaderId);
         metaFile.setValue("authorsChecked", m_AuthorsChecked.toString(Qt::ISODate));
+      }
+      if (m_BugsChecked.isValid()) {
+        metaFile.setValue("bugReports", m_BugReports);
+        metaFile.setValue("bugsChecked", m_BugsChecked.toString(Qt::ISODate));
       }
       metaFile.setValue("notes", m_Notes);
       metaFile.setValue("nexusDescription", m_NexusDescription);
@@ -1125,6 +1134,13 @@ void ModInfoRegular::setAuthors(const QString& author, const QString& uploader,
   m_Uploader       = uploader;
   m_UploaderId     = uploaderId;
   m_AuthorsChecked = checked;
+  saveMetaSoon();
+}
+
+void ModInfoRegular::setBugReports(int count, const QDateTime& checked)
+{
+  m_BugReports  = count;
+  m_BugsChecked = checked;
   saveMetaSoon();
 }
 

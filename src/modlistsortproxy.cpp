@@ -227,6 +227,23 @@ bool ModListSortProxy::lessThan(const QModelIndex& left, const QModelIndex& righ
       }
     }
   } break;
+  case ModList::COL_BUGS: {
+    // not read last, then no page, then turned off, then by count
+    const auto rank = [](const ModInfo& mod) {
+      return mod.bugsChecked().isValid() ? mod.bugReports() : -3;
+    };
+    const int left  = rank(*leftMod);
+    const int right = rank(*rightMod);
+    if (left != right) {
+      lt = left < right;
+    } else {
+      const int names =
+          QString::compare(leftMod->name(), rightMod->name(), Qt::CaseInsensitive);
+      if (names != 0) {
+        lt = names < 0;
+      }
+    }
+  } break;
   case ModList::COL_NOTES: {
     QString leftComments  = leftMod->comments();
     QString rightComments = rightMod->comments();

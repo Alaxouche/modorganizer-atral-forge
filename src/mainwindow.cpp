@@ -53,6 +53,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "modlistcontextmenu.h"
 #include "modlistviewactions.h"
 #include "motddialog.h"
+#include "nexusbugs.h"
 #include "nexusinterface.h"
 #include "nxmaccessmanager.h"
 #include "organizercore.h"
@@ -2783,6 +2784,7 @@ void MainWindow::on_actionSettings_triggered()
   DownloadManager* dlManager    = m_OrganizerCore.downloadManager();
   const bool oldCheckForUpdates = settings.checkForUpdates();
   const int oldMaxDumps         = settings.diagnostics().maxCoreDumps();
+  const bool oldBugChecks       = settings.nexus().bugChecks();
 
   SettingsDialog dialog(&m_PluginContainer, settings, this);
   dialog.exec();
@@ -2820,6 +2822,10 @@ void MainWindow::on_actionSettings_triggered()
   fixCategories();
   ui->modList->refreshFilters();
   ui->modList->refresh();
+
+  if (settings.nexus().bugChecks() && !oldBugChecks) {
+    m_OrganizerCore.nexusBugs().checkStale();
+  }
 
   m_OrganizerCore.refreshLists();
 

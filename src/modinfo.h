@@ -287,6 +287,13 @@ public:  // IModInterface implementations / Re-declaration
                           const QDateTime& checked)
   {}
 
+  // the count of bug reports of the mod on Nexus, as read from its page (NexusBugs),
+  // -1 when the author turned bug reports off, -2 when Nexus showed no page of the mod,
+  // and when it was read (invalid: never)
+  virtual int bugReports() const { return 0; }
+  virtual QDateTime bugsChecked() const { return {}; }
+  virtual void setBugReports(int count, const QDateTime& checked) {}
+
   /**
    * @return the notes for this mod, if any.
    */

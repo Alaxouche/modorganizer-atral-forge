@@ -37,6 +37,7 @@
 #include <QVariant>
 
 class NexusAuthors;
+class NexusBugs;
 class ModListSortProxy;
 class PluginListSortProxy;
 class Profile;
@@ -391,6 +392,7 @@ public:
       const std::function<bool(const MOBase::IOrganizer::FileInfo&)>& filter) const;
   DownloadManager* downloadManager();
   NexusAuthors& nexusAuthors();
+  NexusBugs& nexusBugs();
   PluginList* pluginList();
   ModList* modList();
   void refresh(bool saveChanges = true);
@@ -577,6 +579,7 @@ private:
 
   DownloadManager m_DownloadManager;
   std::unique_ptr<NexusAuthors> m_NexusAuthors;
+  std::unique_ptr<NexusBugs> m_NexusBugs;
   bool m_AuthorsAsked = false;
   InstallationManager m_InstallationManager;
 

@@ -444,6 +444,9 @@ void ModListContextMenu::addBackupActions(ModInfo::Ptr mod)
     addAction(tr("Open Bug Reports on Nexus"), [=]() {
       m_actions.visitBugsOnNexus(m_selected);
     });
+    addAction(tr("Check Bug Reports on Nexus"), [=]() {
+      m_actions.checkBugReports(m_selected);
+    });
   }
 
   const auto url = mod->parseCustomURL();
@@ -635,6 +638,9 @@ void ModListContextMenu::addRegularActions(ModInfo::Ptr mod)
     });
     addAction(tr("Open Bug Reports on Nexus"), [=]() {
       m_actions.visitBugsOnNexus(m_selected);
+    });
+    addAction(tr("Check Bug Reports on Nexus"), [=]() {
+      m_actions.checkBugReports(m_selected);
     });
   }
 
