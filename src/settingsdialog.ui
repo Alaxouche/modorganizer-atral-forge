@@ -1415,7 +1415,7 @@ If you disable this feature, MO will only display official DLCs this way. Please
                  <item>
                   <widget class="QCheckBox" name="bugChecksBox">
                    <property name="toolTip">
-                    <string>Reads in the background the count of bug reports on the Nexus page of every mod installed from there, for the Bugs column of the mod list: one page every 3 seconds (about 3 hours for 3,600 mods), then the mods not read for a week. No API key is used. Without it, right-click a mod > Check Bug Reports on Nexus.</string>
+                    <string>Reads in the background the count of bug reports on the Nexus page of every mod installed from there, for the Bugs column of the mod list: one mod a second (about an hour for 3,600 mods), then the mods not read for a week. No API key is used. Without it, right-click a mod > Check Bug Reports on Nexus.</string>
                    </property>
                    <property name="text">
                     <string>Read the bug reports of all mods in the background</string>

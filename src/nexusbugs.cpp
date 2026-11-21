@@ -9,23 +9,96 @@
 #include <QSet>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
+#include <iplugingame.h>
 #include <log.h>
 
 using namespace MOBase;
 
 namespace
 {
-constexpr int askedPause      = 2000;
-constexpr int backgroundPause = 3000;
-constexpr int pageTimeout     = 30000;
+constexpr int askedPause      = 250;
+constexpr int backgroundPause = 1000;
+constexpr int failurePause    = 2000;
+constexpr int loadTimeout     = 45000;
+constexpr int countTimeout    = 60000;
 constexpr qint64 staleDays    = 7;
 constexpr int idleRelease     = 60 * 1000;
 constexpr int recheckEvery    = 60 * 60 * 1000;
+
+// the lightest page of Nexus that passes Cloudflare's check for the site: about half the
+// time of a mod page
+const char* const warmUpUrl = "https://www.nexusmods.com/robots.txt";
+
+// once the page of Nexus is there, past Cloudflare's check
+const QString readyScript =
+    "(() => location.href.startsWith('https://www.nexusmods.com/') &&"
+    " document.readyState === 'complete' &&"
+    " !document.title.startsWith('Just a moment') ? 'ok' : null)()";
+
+// counts the open reports of a mod from the lists of its Bugs tab and puts the answer in
+// window.__mo2bugs: the count, "-" when bug reports are off, "none" when Nexus has no
+// such mod, "challenge" when Cloudflare asks again, "error: ..." otherwise
+const QString countScript = QString::fromUtf8(R"js(
+window.__mo2bugs = null;
+(async () => {
+  const game = %GAME%, mod = %MOD%;
+  const closed = ['fixed', 'duplicate', 'not a bug', "won't fix"];
+  const get = async (status, page) => {
+    let url = '/Core/Libs/Common/Widgets/ModBugsTab?game_id=' + game + '&id=' + mod;
+    if (status !== null) url += '&status=' + status;
+    if (page > 1) url += '&page=' + page;
+    const r = await fetch(url, {credentials: 'include',
+                                headers: {'X-Requested-With': 'XMLHttpRequest'}});
+    const text = await r.text();
+    if (r.status === 403 || r.status === 429 || text.includes('<title>Just a moment')) {
+      throw 'challenge';
+    }
+    if (!r.ok) throw 'error: HTTP ' + r.status;
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const pages = Math.max(1, ...[...text.matchAll(/\{id: '(\d+)'/g)].map(m => +m[1]));
+    const size = +((text.match(/page_size\\?":(\d+)/) || [])[1] || 10);
+    const statuses = [...doc.querySelectorAll('td.table-bug-status')]
+                         .map(e => e.textContent.trim().toLowerCase());
+    return {text, pages, size, statuses, table: !!doc.querySelector('table.forum-bugs')};
+  };
+  const open = list => list.filter(s => !closed.some(c => s.startsWith(c))).length;
+  const first = await get(null, 1);
+  if (!first.table) {
+    if (first.text.includes('Bug reporting disabled')) return '-';
+    if (first.text.includes('not allowed') || first.text.includes('Mod not found')) {
+      return 'none';
+    }
+    if (first.text.includes('No issues reported')) return '0';
+    return 'error: ' + first.text.replace(/<script[\s\S]*?<\/script>/g, ' ')
+                                 .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+                                 .trim().slice(0, 120);
+  }
+  if (first.pages <= 3) {
+    let count = open(first.statuses);
+    for (let p = 2; p <= first.pages; ++p) count += open((await get(null, p)).statuses);
+    return String(count);
+  }
+  // many reports: those of each open status (new, known, being looked at, need more
+  // info), from the count of pages and the last one
+  let count = 0;
+  for (const status of [0, 1, 2, 7]) {
+    const a = await get(status, 1);
+    if (!a.table || a.statuses.length === 0) continue;
+    count += a.pages === 1 ? a.statuses.length
+                           : (a.pages - 1) * a.size + (await get(status, a.pages)).statuses.length;
+  }
+  return String(count);
+})().then(r => window.__mo2bugs = {t: %TOKEN%, r: r},
+          e => window.__mo2bugs = {t: %TOKEN%, r: e === 'challenge' ? e : 'error: ' + e});
+)js");
+
+const QString answerScript =
+    "(() => { const a = window.__mo2bugs; return a && a.t === %1 ? a.r : null; })()";
 }  // namespace
 
 NexusBugs::NexusBugs(OrganizerCore& core) : m_Core(core)
 {
-  m_Poll.setInterval(250);
+  m_Poll.setInterval(100);
   connect(&m_Poll, &QTimer::timeout, this, [this] {
     poll();
   });
@@ -39,7 +112,9 @@ NexusBugs::NexusBugs(OrganizerCore& core) : m_Core(core)
   m_Idle.setSingleShot(true);
   m_Idle.setInterval(idleRelease);
   connect(&m_Idle, &QTimer::timeout, this, [this] {
-    releasePage();
+    if (m_State == State::Idle && !m_Scheduled) {
+      releasePage();
+    }
   });
   m_Recheck.setSingleShot(true);
   m_Recheck.setInterval(recheckEvery);
@@ -53,8 +128,16 @@ NexusBugs::~NexusBugs()
   releasePage();
 }
 
+double NexusBugs::secondsPerAskedMod()
+{
+  // a request or two and the pause
+  return 0.2 + askedPause / 1000.0;
+}
+
 void NexusBugs::releasePage()
 {
+  m_Poll.stop();
+  m_Ready = false;
   // the page before its profile
   delete m_Page;
   m_Page = nullptr;
@@ -72,11 +155,11 @@ bool NexusBugs::pendingFor(unsigned int modIndex, Pending& pending) const
       mod->isOverwrite() || mod->isBackup()) {
     return false;
   }
-  const QString url = NexusInterface::instance().getModURL(mod->nexusId(), mod->gameName());
-  if (!url.startsWith("https://www.nexusmods.com/")) {
+  const IPluginGame* game = m_Core.getGame(mod->gameName());
+  if (game == nullptr || game->nexusGameID() <= 0) {
     return false;
   }
-  pending = {mod->name(), url, mod->nexusId()};
+  pending = {mod->name(), mod->nexusId(), game->nexusGameID()};
   return true;
 }
 
@@ -98,7 +181,7 @@ void NexusBugs::check(const std::vector<unsigned int>& modIndexes)
     m_Stopped  = false;
     m_Failures = 0;
   }
-  if (!m_Busy) {
+  if (m_State == State::Idle && !m_Scheduled) {
     next();
   }
 }
@@ -128,10 +211,10 @@ void NexusBugs::checkStale()
     }
   }
   if (added > 0) {
-    log::info("reading the bug reports of {} mods on Nexus, a page every {} s", added,
-              backgroundPause / 1000);
+    log::info("reading the bug reports of {} mods on Nexus, a mod every {} s", added,
+              backgroundPause / 1000.0);
   }
-  if (!m_Busy) {
+  if (m_State == State::Idle && !m_Scheduled) {
     next();
   }
 }
@@ -142,16 +225,25 @@ void NexusBugs::ensurePage()
     return;
   }
   // a private profile: no cookie or cache of it is written, and the user's Nexus login
-  // in the integrated browser is not used
+  // in the integrated browser is not used. Images stay on: Cloudflare's check does not
+  // pass without them.
   m_Profile = new QWebEngineProfile();
   m_Page    = new QWebEnginePage(m_Profile);
   m_Page->setAudioMuted(true);
 }
 
+void NexusBugs::schedule(int ms)
+{
+  m_Scheduled = true;
+  QTimer::singleShot(ms, this, [this] {
+    m_Scheduled = false;
+    next();
+  });
+}
+
 void NexusBugs::next()
 {
-  if (m_Stopped) {
-    m_Busy = false;
+  if (m_State != State::Idle || m_Stopped) {
     return;
   }
   // the background ones only while the setting is on
@@ -159,91 +251,123 @@ void NexusBugs::next()
     m_Background.clear();
   }
   if (m_Asked.empty() && m_Background.empty()) {
-    m_Busy = false;
     m_Idle.start();
     if (m_Core.settings().nexus().bugChecks()) {
       m_Recheck.start();
     }
     return;
   }
-  m_Busy = true;
   m_Idle.stop();
-  if (!m_Asked.empty()) {
-    m_Current = std::move(m_Asked.front());
-    m_Asked.pop_front();
-  } else {
-    m_Current = std::move(m_Background.front());
-    m_Background.pop_front();
+  m_CurrentAsked = !m_Asked.empty();
+  auto& queue    = m_CurrentAsked ? m_Asked : m_Background;
+  m_Current      = std::move(queue.front());
+  queue.pop_front();
+
+  if (m_Ready) {
+    startCount();
+    return;
   }
   ensurePage();
+  m_State = State::Loading;
   m_Since.start();
-  m_Page->load(QUrl(m_Current.url));
+  m_Page->load(QUrl(warmUpUrl));
+  m_Poll.start();
+}
+
+void NexusBugs::startCount()
+{
+  m_State = State::Counting;
+  ++m_Token;
+  QString script = countScript;
+  script.replace("%GAME%", QString::number(m_Current.gameId))
+      .replace("%MOD%", QString::number(m_Current.modId))
+      .replace("%TOKEN%", QString::number(m_Token));
+  m_Page->runJavaScript(script);
+  m_Since.start();
   m_Poll.start();
 }
 
 void NexusBugs::poll()
 {
-  if (m_Since.elapsed() > pageTimeout) {
-    done(QString());
+  if (m_Page == nullptr) {
+    m_Poll.stop();
     return;
   }
-  // the badge of the Bugs tab once this mod's page is there: its count, "-" when the
-  // page has no Bugs tab, "none" for a page without the tabs of a mod (hidden, removed)
-  const QString script =
-      QString("(() => { if (!location.pathname.endsWith('/mods/%1')) return 'wait';"
-              " if (document.readyState === 'loading') return 'wait';"
-              " if (document.title.startsWith('Just a moment')) return 'wait';"
-              " if (!document.querySelector('#mod-page-tab-description'))"
-              "   return document.readyState === 'complete' ? 'none' : 'wait';"
-              " const a = document.querySelector('#mod-page-tab-bugs .alert');"
-              " if (a) return a.textContent.replace(/[^0-9]/g, '') || '0';"
-              " return document.querySelector('#mod-page-tab-bugs') ? '0' : '-'; })()")
-          .arg(m_Current.modId);
-  const QString asked = m_Current.modName;
-  m_Page->runJavaScript(script, [this, asked](const QVariant& v) {
-    // an answer for a page already done is dropped
-    if (!m_Poll.isActive() || asked != m_Current.modName) {
+  if (m_State == State::Loading) {
+    if (m_Since.elapsed() > loadTimeout) {
+      failed("the page of Nexus did not load", true);
       return;
     }
-    const QString result = v.toString();
-    if (result != "wait") {
-      done(result);
+    m_Page->runJavaScript(readyScript, [this](const QVariant& v) {
+      if (m_State == State::Loading && v.toString() == "ok") {
+        m_Ready = true;
+        startCount();
+      }
+    });
+  } else if (m_State == State::Counting) {
+    if (m_Since.elapsed() > countTimeout) {
+      failed("Nexus did not answer", true);
+      return;
     }
-  });
+    const int token = m_Token;
+    m_Page->runJavaScript(answerScript.arg(token), [this, token](const QVariant& v) {
+      // an answer for a count already done is dropped
+      if (m_State != State::Counting || token != m_Token || v.isNull()) {
+        return;
+      }
+      done(v.toString());
+    });
+  } else {
+    m_Poll.stop();
+  }
 }
 
 void NexusBugs::done(const QString& result)
 {
+  if (result == "challenge") {
+    failed("Cloudflare asked to check the browser again", true);
+    return;
+  }
+  if (result.startsWith("error")) {
+    failed(result, false);
+    return;
+  }
   m_Poll.stop();
-  // the pause before the next page: the one of the page that comes
-  const bool background = m_Asked.empty();
+  m_State    = State::Idle;
+  m_Failures = 0;
 
-  if (result.isEmpty()) {
-    log::warn("could not read the bug reports of '{}' on Nexus, the page did not come",
-              m_Current.modName);
-    if (++m_Failures >= 3) {
-      log::warn("Nexus pages did not come 3 times in a row, the bug reports are not read "
-                "any more until MO2 starts again");
-      m_Stopped = true;
-      m_Asked.clear();
-      m_Background.clear();
-    }
-  } else {
-    m_Failures              = 0;
-    const unsigned int index = ModInfo::getIndex(m_Current.modName);
-    if (index != UINT_MAX) {
-      const ModInfo::Ptr mod = ModInfo::getByIndex(index);
-      if (mod->nexusId() == m_Current.modId) {
-        // "none": a page without the tabs of a mod (removed, hidden, adult content
-        // without a login), kept too so that it is read again only a week later
-        const int count = result == "-" ? -1 : result == "none" ? -2 : result.toInt();
-        mod->setBugReports(count, QDateTime::currentDateTimeUtc());
-        m_Changed.start();
-      }
+  const unsigned int index = ModInfo::getIndex(m_Current.modName);
+  if (index != UINT_MAX) {
+    const ModInfo::Ptr mod = ModInfo::getByIndex(index);
+    if (mod->nexusId() == m_Current.modId) {
+      // "none" is kept too, so that it is read again only a week later
+      const int count = result == "-" ? -1 : result == "none" ? -2 : result.toInt();
+      mod->setBugReports(count, QDateTime::currentDateTimeUtc());
+      m_Changed.start();
     }
   }
+  schedule(m_Asked.empty() ? backgroundPause : askedPause);
+}
 
-  QTimer::singleShot(background ? backgroundPause : askedPause, this, [this] {
-    next();
-  });
+void NexusBugs::failed(const QString& why, bool retry)
+{
+  m_Poll.stop();
+  m_State = State::Idle;
+  log::warn("could not read the bug reports of '{}' on Nexus: {}", m_Current.modName,
+            why);
+  if (++m_Failures >= 3) {
+    log::warn("reading bug reports on Nexus failed 3 times in a row, it stops until MO2 "
+              "starts again");
+    m_Stopped = true;
+    m_Asked.clear();
+    m_Background.clear();
+    releasePage();
+    return;
+  }
+  if (retry) {
+    // the page again, and this mod
+    m_Ready = false;
+    (m_CurrentAsked ? m_Asked : m_Background).push_front(m_Current);
+  }
+  schedule(failurePause);
 }

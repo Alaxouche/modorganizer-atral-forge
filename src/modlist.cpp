@@ -395,11 +395,9 @@ QVariant ModList::data(const QModelIndex& modelIndex, int role) const
         return tr("The author turned bug reports off\nRead on %1").arg(when);
       }
       if (modInfo->bugReports() < 0) {
-        return tr("Nexus did not show the page of the mod (removed, hidden, or adult "
-                  "content)\nRead on %1")
-            .arg(when);
+        return tr("Nexus has no such mod (removed or hidden)\nRead on %1").arg(when);
       }
-      return tr("%n bug report(s) on Nexus\nRead on %1", "", modInfo->bugReports())
+      return tr("%n open bug report(s) on Nexus\nRead on %1", "", modInfo->bugReports())
           .arg(when);
     } else if (column == COL_AUTHOR) {
       if (!modInfo->authorsChecked().isValid()) {
@@ -1391,9 +1389,10 @@ QString ModList::getColumnToolTip(int column) const
     return tr("Author of the mod on Nexus (or its uploader when no author is given), "
               "asked to Nexus for the mods installed from there");
   case COL_BUGS:
-    return tr("Count of bug reports on the Nexus page of the mod (\"-\": turned off "
-              "by the author, \"?\": no page of the mod), read with right-click > "
-              "Check Bug Reports on Nexus, or in the background when enabled in Settings > Nexus");
+    return tr("Count of open bug reports of the mod on Nexus, as on its Bugs tab "
+              "(\"-\": turned off by the author, \"?\": no such mod), read with "
+              "right-click > Check Bug Reports on Nexus, or in the background when "
+              "enabled in Settings > Nexus");
   default:
     return tr("unknown");
   }

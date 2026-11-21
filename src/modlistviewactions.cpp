@@ -26,6 +26,7 @@
 #include "nxmaccessmanager.h"
 #include "nexusauthors.h"
 #include "nexusbugs.h"
+#include <cmath>
 #include "organizercore.h"
 #include "overwriteinfodialog.h"
 #include "pluginlistview.h"
@@ -940,7 +941,8 @@ void ModListViewActions::queryAuthors(const QModelIndexList& indices) const
 
 void ModListViewActions::checkBugReports(const QModelIndexList& indices) const
 {
-  constexpr std::size_t most = 50;
+  // above this, the time it takes is asked about first
+  constexpr std::size_t many = 300;
   std::vector<unsigned int> mods;
   for (auto& idx : indices) {
     const unsigned int index = idx.data(ModList::IndexRole).toUInt();
@@ -948,17 +950,18 @@ void ModListViewActions::checkBugReports(const QModelIndexList& indices) const
       mods.push_back(index);
     }
   }
-  if (mods.size() > most) {
+  if (mods.size() > many) {
+    const int minutes = static_cast<int>(
+        std::ceil(mods.size() * NexusBugs::secondsPerAskedMod() / 60.0));
     if (QMessageBox::question(
             m_parent, tr("Checking Bug Reports"),
-            tr("%1 mods are selected. Their Nexus pages are read one every 2 seconds, so "
-               "only the first %2 are checked. Go on?")
+            tr("The bug reports of %1 mods are read from Nexus one mod at a time, which "
+               "takes about %2 minutes. Go on?")
                 .arg(mods.size())
-                .arg(most),
+                .arg(minutes),
             QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
       return;
     }
-    mods.resize(most);
   }
   m_core.nexusBugs().check(mods);
 }

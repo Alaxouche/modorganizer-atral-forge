@@ -12,17 +12,25 @@ class OrganizerCore;
 class QWebEnginePage;
 class QWebEngineProfile;
 
-// Reads the count of bug reports of mods from their Nexus pages, for the Bugs column of
-// the mod list. No Nexus API gives it: the count is the badge of the page's Bugs tab,
-// which anyone can see. A page is loaded in a private profile of the built-in Chromium
-// (the first one waits for Cloudflare's check, a few seconds), one at a time, a page
-// every 2 s for the mods asked for, every 3 s for the background check, which is off by
-// default (Settings > Nexus) and then reads the mods not read for a week. The counts
-// are kept in each mod's meta.ini (bugReports, bugsChecked); -1 means the author turned
-// bug reports off, -2 that Nexus showed no page of the mod (removed, hidden, adult
-// content). After 3 pages in a row that do not come, the reading stops until the next
-// start, as Nexus may be refusing them. The page is let go after a minute with nothing
-// to read, and the background check looks again for mods to read every hour.
+// Reads the count of bug reports of mods on Nexus, for the Bugs column of the mod list.
+// No Nexus API gives it. It is the badge of the Bugs tab of a mod page: the reports
+// whose status is not closed (fixed, duplicate, not a bug, won't fix). The mod page
+// shows no tabs to a visitor for an adult mod, so the count comes from the list of
+// reports the Bugs tab loads (ModBugsTab, 10 a page), which anyone can read, adult
+// mods too.
+//
+// A page of Nexus (robots.txt) is loaded once in a private profile of the built-in
+// Chromium, for Cloudflare's check (about 7 s), then the lists are fetched from it, one mod at a
+// time: a mod with up to 3 pages of reports takes 1 to 3 requests of about 0.15 s,
+// one with more, the open statuses only (up to 8 requests). The mods asked for are
+// 0.25 s apart, the background check (off by default, Settings > Nexus) 1 s apart, and
+// it then reads the mods not read for a week, looking for them every hour.
+//
+// The counts are kept in each mod's meta.ini (bugReports, bugsChecked); -1 means the
+// author turned bug reports off, -2 that Nexus has no such mod (removed, hidden). When
+// Cloudflare asks again, the page is loaded again; after 3 failures in a row, the
+// reading stops until the next start, as Nexus may be refusing it. The page is let go
+// after a minute with nothing to read.
 class NexusBugs : public QObject
 {
   Q_OBJECT
@@ -37,21 +45,35 @@ public:
   // with the background check on, reads the mods not read for a week
   void checkStale();
 
+  // seconds a mod takes when asked for, for an estimate
+  static double secondsPerAskedMod();
+
 private:
   struct Pending
   {
     QString modName;
-    QString url;
     int modId;
+    int gameId;
+  };
+
+  enum class State
+  {
+    Idle,
+    Loading,   // the page for Cloudflare
+    Counting,  // the lists of a mod
   };
 
   OrganizerCore& m_Core;
   QWebEngineProfile* m_Profile = nullptr;
   QWebEnginePage* m_Page       = nullptr;
-  std::deque<Pending> m_Asked;       // read first, 2 s apart
-  std::deque<Pending> m_Background;  // then these, 3 s apart
-  bool m_Busy = false;
+  bool m_Ready                 = false;  // the page passed Cloudflare's check
+  std::deque<Pending> m_Asked;           // read first
+  std::deque<Pending> m_Background;      // then these
+  State m_State = State::Idle;
+  bool m_Scheduled = false;  // next() is coming
   Pending m_Current;
+  bool m_CurrentAsked = false;
+  int m_Token         = 0;  // tells the answer of this count from older ones
   QElapsedTimer m_Since;
   QTimer m_Poll;
   QTimer m_Changed;
@@ -63,9 +85,12 @@ private:
   bool pendingFor(unsigned int modIndex, Pending& pending) const;
   void ensurePage();
   void releasePage();
+  void schedule(int ms);
   void next();
+  void startCount();
   void poll();
   void done(const QString& result);
+  void failed(const QString& why, bool retry);
 };
 
 #endif  // MODORGANIZER_NEXUSBUGS_INCLUDED

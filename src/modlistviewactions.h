@@ -101,8 +101,8 @@ public:
   // asks Nexus again for the authors of the mods
   void queryAuthors(const QModelIndexList& indices) const;
 
-  // reads the count of bug reports of the selected mods from their Nexus pages, at most
-  // 50 at a time
+  // reads the count of bug reports of the selected mods from Nexus, asking first when
+  // there are many
   void checkBugReports(const QModelIndexList& indices) const;
   void visitWebPage(const QModelIndexList& indices) const;
   void visitNexusOrWebPage(const QModelIndexList& indices) const;
