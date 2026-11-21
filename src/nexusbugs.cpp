@@ -200,7 +200,10 @@ void NexusBugs::checkStale()
   for (unsigned int i = 0; i < ModInfo::getNumMods(); ++i) {
     const ModInfo::Ptr mod  = ModInfo::getByIndex(i);
     const QDateTime checked = mod->bugsChecked();
-    if (checked.isValid() && checked.daysTo(now) < staleDays) {
+    // a mod Nexus did not have is read again a day later: the first version of the
+    // column took adult mods, whose page shows no tabs to a visitor, for such mods
+    const qint64 days = mod->bugReports() == -2 ? 1 : staleDays;
+    if (checked.isValid() && checked.daysTo(now) < days) {
       continue;
     }
     Pending pending;
