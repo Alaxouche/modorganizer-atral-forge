@@ -81,7 +81,9 @@ private:
   DirectoryEntry* m_Parent;
   mutable FILETIME m_FileTime;
   uint64_t m_FileSize, m_CompressedFileSize;
-  mutable std::mutex m_OriginsMutex;
+
+  // guards the origins and alternatives
+  std::mutex& originsMutex() const;
 
   bool recurseParents(std::wstring& path, const DirectoryEntry* parent) const;
 };

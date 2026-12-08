@@ -39,22 +39,29 @@ constexpr OriginID InvalidOriginID   = -1;
 // is the order of the associated plugin in the plugins list
 // is a file is not in an archive, archiveName is empty and order is usually
 // -1
+//
+// the archive names are interned: every file of the structure has one of these,
+// most of them empty, and a few hundred archives are shared by all their files
 class DataArchiveOrigin
 {
-  std::wstring name_ = L"";
-  int order_         = -1;
+  const std::wstring* name_ = &emptyName();
+  int order_                = -1;
 
 public:
   int order() const { return order_; }
-  const std::wstring& name() const { return name_; }
+  const std::wstring& name() const { return *name_; }
 
-  bool isValid() const { return name_.size() > 0; }
+  bool isValid() const { return !name_->empty(); }
 
-  DataArchiveOrigin(std::wstring name, int order)
-      : name_(std::move(name)), order_(order)
+  DataArchiveOrigin(std::wstring_view name, int order)
+      : name_(intern(name)), order_(order)
   {}
 
   DataArchiveOrigin() = default;
+
+  // the shared copy of the name, kept until exit (in fileentry.cpp)
+  static const std::wstring* intern(std::wstring_view name);
+  static const std::wstring& emptyName();
 };
 
 class FileAlternative

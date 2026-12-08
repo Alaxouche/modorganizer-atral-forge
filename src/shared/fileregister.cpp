@@ -3,6 +3,7 @@
 #include "fileentry.h"
 #include "filesorigin.h"
 #include "originconnection.h"
+#include <boost/make_shared.hpp>
 #include <log.h>
 
 namespace MOShared
@@ -29,7 +30,8 @@ FileEntryPtr FileRegister::createFile(std::wstring name, DirectoryEntry* parent,
                                       DirectoryStats& stats)
 {
   const auto index = generateIndex();
-  auto p           = FileEntryPtr(new FileEntry(index, std::move(name), parent));
+  // one allocation for the entry and its count, rather than two
+  auto p = boost::make_shared<FileEntry>(index, std::move(name), parent);
 
   {
     std::scoped_lock lock(m_Mutex);

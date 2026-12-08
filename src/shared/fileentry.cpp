@@ -1,9 +1,51 @@
 #include "fileentry.h"
 #include "directoryentry.h"
 #include "filesorigin.h"
+#include <array>
+#include <cstdint>
+#include <mutex>
+#include <set>
 
 namespace MOShared
 {
+
+const std::wstring& DataArchiveOrigin::emptyName()
+{
+  static const std::wstring empty;
+  return empty;
+}
+
+const std::wstring* DataArchiveOrigin::intern(std::wstring_view name)
+{
+  if (name.empty()) {
+    return &emptyName();
+  }
+
+  // the files of an archive come one after the other
+  thread_local const std::wstring* last = nullptr;
+  if (last != nullptr && *last == name) {
+    return last;
+  }
+
+  static std::mutex mutex;
+  static std::set<std::wstring, std::less<>> names;
+
+  std::scoped_lock lock(mutex);
+  auto itor = names.find(name);
+  if (itor == names.end()) {
+    itor = names.emplace(name).first;
+  }
+  last = &*itor;
+  return last;
+}
+
+// a lock per file took 80 bytes each; files share a few instead, as no code
+// holds the lock of one file while taking the lock of another
+std::mutex& FileEntry::originsMutex() const
+{
+  static std::array<std::mutex, 64> mutexes;
+  return mutexes[(reinterpret_cast<std::uintptr_t>(this) >> 6) % mutexes.size()];
+}
 
 FileEntry::FileEntry()
     : m_Index(InvalidFileIndex), m_Name(), m_Origin(-1), m_Parent(nullptr),
@@ -18,7 +60,7 @@ FileEntry::FileEntry(FileIndex index, std::wstring name, DirectoryEntry* parent)
 void FileEntry::addOrigin(OriginID origin, FILETIME fileTime, std::wstring_view archive,
                           int order)
 {
-  std::scoped_lock lock(m_OriginsMutex);
+  std::scoped_lock lock(originsMutex());
 
   if (m_Parent != nullptr) {
     m_Parent->propagateOrigin(origin);
@@ -29,7 +71,7 @@ void FileEntry::addOrigin(OriginID origin, FILETIME fileTime, std::wstring_view 
     // alternatives
     m_Origin   = origin;
     m_FileTime = fileTime;
-    m_Archive  = DataArchiveOrigin(std::wstring(archive.begin(), archive.end()), order);
+    m_Archive  = DataArchiveOrigin(archive, order);
   } else if ((m_Parent != nullptr) &&
              ((m_Parent->getOriginByID(origin).getPriority() >
                m_Parent->getOriginByID(m_Origin).getPriority()) ||
@@ -49,7 +91,7 @@ void FileEntry::addOrigin(OriginID origin, FILETIME fileTime, std::wstring_view 
 
     m_Origin   = origin;
     m_FileTime = fileTime;
-    m_Archive  = DataArchiveOrigin(std::wstring(archive.begin(), archive.end()), order);
+    m_Archive  = DataArchiveOrigin(archive, order);
   } else {
     // This mod is just an alternative
     bool found = false;
@@ -69,7 +111,7 @@ void FileEntry::addOrigin(OriginID origin, FILETIME fileTime, std::wstring_view 
           (m_Parent->getOriginByID(iter->originID()).getPriority() <
            m_Parent->getOriginByID(origin).getPriority())) {
         m_Alternatives.insert(
-            iter, {origin, {std::wstring(archive.begin(), archive.end()), order}});
+            iter, {origin, {archive, order}});
         found = true;
         break;
       }
@@ -77,14 +119,14 @@ void FileEntry::addOrigin(OriginID origin, FILETIME fileTime, std::wstring_view 
 
     if (!found) {
       m_Alternatives.push_back(
-          {origin, {std::wstring(archive.begin(), archive.end()), order}});
+          {origin, {archive, order}});
     }
   }
 }
 
 bool FileEntry::removeOrigin(OriginID origin)
 {
-  std::scoped_lock lock(m_OriginsMutex);
+  std::scoped_lock lock(originsMutex());
 
   if (m_Origin == origin) {
     if (!m_Alternatives.empty()) {
@@ -140,7 +182,7 @@ bool FileEntry::removeOrigin(OriginID origin)
 
 void FileEntry::sortOrigins()
 {
-  std::scoped_lock lock(m_OriginsMutex);
+  std::scoped_lock lock(originsMutex());
 
   m_Alternatives.push_back({m_Origin, m_Archive});
 
@@ -186,7 +228,7 @@ void FileEntry::sortOrigins()
 
 bool FileEntry::isFromArchive(std::wstring archiveName) const
 {
-  std::scoped_lock lock(m_OriginsMutex);
+  std::scoped_lock lock(originsMutex());
 
   if (archiveName.length() == 0) {
     return m_Archive.isValid();
@@ -207,7 +249,7 @@ bool FileEntry::isFromArchive(std::wstring archiveName) const
 
 std::wstring FileEntry::getFullPath(OriginID originID) const
 {
-  std::scoped_lock lock(m_OriginsMutex);
+  std::scoped_lock lock(originsMutex());
 
   if (originID == InvalidOriginID) {
     bool ignore = false;

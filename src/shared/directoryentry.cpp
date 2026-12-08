@@ -103,8 +103,8 @@ void DirectoryEntry::clear()
     delete *itor;
   }
 
-  m_Files.clear();
   m_FilesLookup.clear();
+  m_Files.clear();
   m_SubDirectories.clear();
   m_SubDirectoriesLookup.clear();
 }
@@ -338,9 +338,10 @@ const FileEntryPtr DirectoryEntry::findFile(const std::wstring& name,
   FilesLookup::const_iterator iter;
 
   if (alreadyLowerCase) {
-    iter = m_FilesLookup.find(DirectoryEntryFileKey(name));
+    iter = m_FilesLookup.find(std::wstring_view(name));
   } else {
-    iter = m_FilesLookup.find(DirectoryEntryFileKey(ToLowerCopy(name)));
+    const std::wstring lower = ToLowerCopy(name);
+    iter                     = m_FilesLookup.find(std::wstring_view(lower));
   }
 
   if (iter != m_FilesLookup.end()) {
@@ -352,7 +353,7 @@ const FileEntryPtr DirectoryEntry::findFile(const std::wstring& name,
 
 const FileEntryPtr DirectoryEntry::findFile(const DirectoryEntryFileKey& key) const
 {
-  auto iter = m_FilesLookup.find(key);
+  auto iter = m_FilesLookup.find(std::wstring_view(key.value));
 
   if (iter != m_FilesLookup.end()) {
     return m_FileRegister->getFile(iter->second);
@@ -543,7 +544,7 @@ FileEntryPtr DirectoryEntry::insert(std::wstring_view fileName, FilesOrigin& ori
     FilesLookup::iterator itor;
 
     elapsed(stats.filesLookupTimes, [&] {
-      itor = m_FilesLookup.find(key);
+      itor = m_FilesLookup.find(std::wstring_view(key.value));
     });
 
     if (itor != m_FilesLookup.end()) {
@@ -870,17 +871,18 @@ void DirectoryEntry::removeFileFromList(FileIndex index)
 
 void DirectoryEntry::removeFilesFromList(const std::set<FileIndex>& indices)
 {
-  for (auto iter = m_Files.begin(); iter != m_Files.end();) {
+  // the lookup first: its keys are the names held by m_Files
+  for (auto iter = m_FilesLookup.begin(); iter != m_FilesLookup.end();) {
     if (indices.find(iter->second) != indices.end()) {
-      iter = m_Files.erase(iter);
+      iter = m_FilesLookup.erase(iter);
     } else {
       ++iter;
     }
   }
 
-  for (auto iter = m_FilesLookup.begin(); iter != m_FilesLookup.end();) {
+  for (auto iter = m_Files.begin(); iter != m_Files.end();) {
     if (indices.find(iter->second) != indices.end()) {
-      iter = m_FilesLookup.erase(iter);
+      iter = m_Files.erase(iter);
     } else {
       ++iter;
     }
@@ -889,9 +891,11 @@ void DirectoryEntry::removeFilesFromList(const std::set<FileIndex>& indices)
 
 void DirectoryEntry::addFileToList(std::wstring fileNameLower, FileIndex index)
 {
-  m_FilesLookup.emplace(fileNameLower, index);
-  m_Files.emplace(std::move(fileNameLower), index);
+  const auto inserted = m_Files.emplace(std::move(fileNameLower), index);
   // fileNameLower has been moved from this point
+  if (inserted.second) {
+    m_FilesLookup.emplace(std::wstring_view(inserted.first->first), index);
+  }
 }
 
 struct DumpFailed : public std::runtime_error
