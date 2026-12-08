@@ -3,8 +3,23 @@
 #include "colortable.h"
 #include "shared/appconfig.h"
 #include "ui_settingsdialog.h"
+#include <log.h>
 #include <questionboxmemory.h>
 #include <utility.h>
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileIconProvider>
+#include <QFileInfo>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 using namespace MOBase;
 
@@ -50,6 +65,8 @@ GeneralSettingsTab::GeneralSettingsTab(Settings& s, SettingsDialog& d)
   ui->installModNameBox->addItem(QObject::tr("Mod page title - File title"), "modfile");
   ui->installModNameBox->setCurrentIndex(std::max(
       0, ui->installModNameBox->findData(settings().interface().installModName())));
+
+  addIconGroup();
 
   QObject::connect(ui->categoriesBtn, &QPushButton::clicked, [&] {
     onEditCategories();
@@ -99,6 +116,149 @@ void GeneralSettingsTab::update()
       ui->doubleClickPreviews->isChecked());
   settings().interface().setInstallModName(
       ui->installModNameBox->currentData().toString());
+
+  saveIcon();
+}
+
+namespace
+{
+
+// the icon file of the settings, absolute, or empty
+QString windowIconPath(const Settings& settings)
+{
+  const QString path = settings.interface().windowIcon();
+  if (path.isEmpty()) {
+    return {};
+  }
+  return QDir::isAbsolutePath(path) ? path
+                                    : QDir(settings.paths().base()).absoluteFilePath(path);
+}
+
+}  // namespace
+
+void GeneralSettingsTab::applyWindowIcon(const Settings& settings)
+{
+  QIcon icon;
+  const QString path = windowIconPath(settings);
+  if (!path.isEmpty()) {
+    icon = QIcon(path);
+    if (icon.isNull() || icon.availableSizes().isEmpty()) {
+      log::warn("window icon '{}' cannot be read, keeping the icon of the exe", path);
+      icon = QIcon();
+    }
+  }
+
+  // an empty icon lets Windows use the icon of the exe
+  QApplication::setWindowIcon(icon);
+  for (QWidget* w : QApplication::topLevelWidgets()) {
+    w->setWindowIcon(icon);
+  }
+}
+
+void GeneralSettingsTab::addIconGroup()
+{
+  auto* group  = new QGroupBox(QObject::tr("Window icon"));
+  auto* layout = new QVBoxLayout(group);
+
+  auto* label = new QLabel(QObject::tr(
+      "The icon of the Mod Organizer windows and of their taskbar button, to tell "
+      "instances apart. The file is copied into the instance folder. Shortcuts and "
+      "pinned taskbar buttons keep the icon of the exe."));
+  label->setWordWrap(true);
+
+  m_iconPreview = new QLabel;
+  m_iconPreview->setFixedSize(40, 40);
+  m_iconPreview->setAlignment(Qt::AlignCenter);
+  m_iconName = new QLabel;
+
+  auto* choose = new QPushButton(QObject::tr("Choose..."));
+  auto* reset  = new QPushButton(QObject::tr("Default"));
+
+  QObject::connect(choose, &QPushButton::clicked, [this] {
+    const QString file = QFileDialog::getOpenFileName(
+        parentWidget(), QObject::tr("Window icon"), QString(),
+        QObject::tr("Icons (*.ico *.png *.svg)"));
+    if (file.isEmpty()) {
+      return;
+    }
+    if (QIcon(file).availableSizes().isEmpty()) {
+      QMessageBox::warning(parentWidget(), QObject::tr("Window icon"),
+                           QObject::tr("This file cannot be read as an icon."));
+      return;
+    }
+    m_iconSource  = file;
+    m_iconChanged = true;
+    showIcon(file);
+  });
+
+  QObject::connect(reset, &QPushButton::clicked, [this] {
+    m_iconSource.clear();
+    m_iconChanged = true;
+    showIcon({});
+  });
+
+  auto* row = new QHBoxLayout;
+  row->addWidget(m_iconPreview);
+  row->addWidget(m_iconName, 1);
+  row->addWidget(choose);
+  row->addWidget(reset);
+
+  layout->addWidget(label);
+  layout->addLayout(row);
+
+  showIcon(windowIconPath(settings()));
+
+  ui->verticalLayout_8->insertWidget(std::max(0, ui->verticalLayout_8->count() - 2),
+                                     group);
+}
+
+void GeneralSettingsTab::showIcon(const QString& path)
+{
+  QIcon icon = path.isEmpty() ? QIcon() : QIcon(path);
+  if (icon.isNull() || icon.availableSizes().isEmpty()) {
+    // the icon of the exe
+    icon = QFileIconProvider().icon(QFileInfo(QApplication::applicationFilePath()));
+    m_iconName->setText(QObject::tr("Icon of the exe"));
+  } else {
+    m_iconName->setText(QFileInfo(path).fileName());
+  }
+  m_iconPreview->setPixmap(icon.pixmap(32, 32));
+}
+
+void GeneralSettingsTab::saveIcon()
+{
+  if (!m_iconChanged) {
+    return;
+  }
+
+  QDir base(settings().paths().base());
+
+  // one icon per instance: the one copied before goes
+  for (const QString& old : base.entryList({"window_icon.*"}, QDir::Files)) {
+    if (!m_iconSource.isEmpty() &&
+        QFileInfo(m_iconSource) == QFileInfo(base.absoluteFilePath(old))) {
+      continue;
+    }
+    QFile::remove(base.absoluteFilePath(old));
+  }
+
+  if (m_iconSource.isEmpty()) {
+    settings().interface().setWindowIcon({});
+  } else {
+    const QString name = "window_icon." + QFileInfo(m_iconSource).suffix().toLower();
+    const QString to   = base.absoluteFilePath(name);
+    if (QFileInfo(m_iconSource) != QFileInfo(to)) {
+      QFile::remove(to);
+      if (!QFile::copy(m_iconSource, to)) {
+        log::error("cannot copy the window icon '{}' to '{}'", m_iconSource, to);
+        return;
+      }
+    }
+    settings().interface().setWindowIcon(name);
+  }
+
+  applyWindowIcon(settings());
+  m_iconChanged = false;
 }
 
 void GeneralSettingsTab::addLanguages()

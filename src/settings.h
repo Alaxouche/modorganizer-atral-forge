@@ -703,6 +703,12 @@ public:
   QString installModName() const;
   void setInstallModName(const QString& s);
 
+  // icon of the windows and of their taskbar button: a file of the instance folder,
+  // relative to it, or empty for the icon of the exe
+  //
+  QString windowIcon() const;
+  void setWindowIcon(const QString& path);
+
   // filter widget options
   //
   MOBase::FilterWidget::Options filterOptions() const;
