@@ -36,6 +36,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <scopeguard.h>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <usvfs/usvfs.h>
 
 #include <tlhelp32.h>
@@ -277,6 +278,22 @@ std::vector<std::wstring> sortedNames(const std::wstring& folder)
   });
   std::sort(names.begin(), names.end());
   return names;
+}
+
+// usvfsVirtualLinkReserve, which only the usvfs builds that can size the tree up front
+// have; MO2_VFS_NO_RESERVE leaves the tree to grow by doubling, as before
+using LinkReserve = BOOL(WINAPI*)(size_t, size_t);
+
+LinkReserve linkReserve()
+{
+  static const LinkReserve f = [] {
+    if (qEnvironmentVariableIsSet("MO2_VFS_NO_RESERVE")) {
+      return LinkReserve(nullptr);
+    }
+    return reinterpret_cast<LinkReserve>(
+        GetProcAddress(GetModuleHandleW(L"usvfs_x64.dll"), "usvfsVirtualLinkReserve"));
+  }();
+  return f;
 }
 
 // usvfsVirtualLinkDirectoryListing, which only the usvfs builds that link a directory
@@ -571,7 +588,9 @@ std::string UsvfsConnector::dumpTree()
   return dump;
 }
 
-void UsvfsConnector::updateMapping(const MappingType& mapping)
+void UsvfsConnector::updateMapping(
+    const MappingType& mapping,
+    const std::vector<std::pair<std::wstring, size_t>>* fileCounts)
 {
   const auto start = std::chrono::high_resolution_clock::now();
   const auto msSinceStart = [&start] {
@@ -673,6 +692,48 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   });
 
   usvfsClearVirtualMappings();
+
+  // The tree is sized before linking from the files the directory structure counts in
+  // each mapped folder: usvfs otherwise doubles it, copying it whole, each time it is
+  // full (a third of the linking on a large setup), and the walk only ends with the
+  // linking, too late for it. About one folder for eight files, and 64 characters for
+  // a path below its mod folder.
+  bool reserved = false;
+  if (fileCounts != nullptr && linkReserve() != nullptr) {
+    const auto key = [](std::wstring path) {
+      std::replace(path.begin(), path.end(), L'/', L'\\');
+      while (!path.empty() && path.back() == L'\\') {
+        path.pop_back();
+      }
+      return lowerCase(path.c_str());
+    };
+
+    std::unordered_map<std::wstring, size_t> counts;
+    counts.reserve(fileCounts->size());
+    for (const auto& [path, count] : *fileCounts) {
+      counts.emplace(key(path), count);
+    }
+
+    size_t entries = 0, chars = 0;
+    for (size_t i = 0; i < mapping.size(); ++i) {
+      if (!mapping[i].isDirectory) {
+        continue;
+      }
+      const auto it = counts.find(key(sources[i]));
+      if (it != counts.end()) {
+        const size_t n = it->second + it->second / 8;
+        entries += n;
+        chars += n * (sources[i].size() + 1 + 64);
+      }
+    }
+
+    if (entries > 0) {
+      linkReserve()(entries, chars);
+      reserved = true;
+      log::debug("VFS tree reserved for {} entries, {} characters", entries, chars);
+    }
+  }
+
   linkMappings(mapping, 0, true, &results);
 
   for (std::thread& walker : walkers) {
@@ -688,8 +749,10 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   m_OtherInstanceCheck.start();
 
   const auto listed = std::count(results.isListed.begin(), results.isListed.end(), 1);
-  log::info("VFS built from {} mappings ({} from listings) and {} folders in {} ms",
-            mapping.size(), listed, m_LastFolders.size(), msSinceStart());
+  log::info("VFS built from {} mappings ({} from listings) and {} folders in {} ms "
+            "(tree reserved: {})",
+            mapping.size(), listed, m_LastFolders.size(), msSinceStart(),
+            reserved ? "yes" : "no");
 
   // checks only: links everything from the disk again and compares the trees
   static const bool verifyListing = qEnvironmentVariableIsSet("MO2_VERIFY_VFS_LISTING");

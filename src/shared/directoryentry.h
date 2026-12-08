@@ -115,6 +115,9 @@ public:
 
   OriginID anyOrigin() const;
 
+  // the path of every origin and how many files it has
+  std::vector<std::pair<std::wstring, size_t>> originFileCounts() const;
+
   std::vector<FileEntryPtr> getFiles() const;
 
   const SubDirectories& getSubDirectories() const { return m_SubDirectories; }

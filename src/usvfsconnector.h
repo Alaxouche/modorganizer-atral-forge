@@ -30,6 +30,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <atomic>
 #include <exception>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #include <uibase/executableinfo.h>
 #include <uibase/filemapping.h>
 #include <uibase/log.h>
@@ -83,7 +86,11 @@ public:
   UsvfsConnector();
   ~UsvfsConnector();
 
-  void updateMapping(const MappingType& mapping);
+  // fileCounts, the path of each origin of the directory structure and how many files
+  // it has, sizes the tree before it is linked
+  void updateMapping(
+      const MappingType& mapping,
+      const std::vector<std::pair<std::wstring, size_t>>* fileCounts = nullptr);
 
   void updateParams(MOBase::log::Levels logLevel, env::CoreDumpTypes coreDumpType,
                     const QString& crashDumpsPath, std::chrono::seconds spawnDelay,

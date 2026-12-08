@@ -274,6 +274,11 @@ const FilesOrigin* DirectoryEntry::findOriginByID(int ID) const
   return m_OriginConnection->findByID(ID);
 }
 
+std::vector<std::pair<std::wstring, size_t>> DirectoryEntry::originFileCounts() const
+{
+  return m_OriginConnection->pathsAndFileCounts();
+}
+
 int DirectoryEntry::anyOrigin() const
 {
   bool ignore;
