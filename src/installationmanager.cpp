@@ -28,6 +28,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "messagedialog.h"
 #include "modinfo.h"
 #include "nexusinterface.h"
+#include "pointlessfiles.h"
 #include "queryoverwritedialog.h"
 #include "questionboxmemory.h"
 #include "report.h"
@@ -902,6 +903,17 @@ InstallationResult InstallationManager::install(const QString& fileName,
             // Detach the file tree (this ensure the parent is null and call to path()
             // stops at this root):
             p->detach();
+
+            // readmes, licenses and documentation folders are not extracted
+            if (Settings::instance().interface().skipPointlessFiles()) {
+              const QStringList skipped = pointlessfiles::prune(
+                  filesTree, pointlessfiles::current(
+                                 Settings::instance().interface().pointlessPatterns()));
+              if (!skipped.isEmpty()) {
+                log::info("not installing {} file(s) no game reads: {}", skipped.size(),
+                          skipped.join(", "));
+              }
+            }
 
             p->mapToArchive(*m_ArchiveHandler);
 

@@ -77,6 +77,9 @@ public:
   void setManager(DownloadManager* manager);
   void setSourceModel(DownloadList* sourceModel);
 
+  // row in the download manager of an index of the view, through every proxy
+  static int downloadRow(const QModelIndex& index);
+
 signals:
   void installDownload(int index);
   void queryInfo(int index);
@@ -94,6 +97,13 @@ signals:
   void openFile(int index);
   void openMetaFile(int index);
   void openInDownloadsFolder(int index);
+
+  // installs the downloads one after the other, by file name: an installation can
+  // hide the download and move the rows of the others
+  void installDownloads(QStringList fileNames);
+
+  // selects in the mod list the mod installed from the download
+  void showInModList(int index);
 
 protected:
   void keyPressEvent(QKeyEvent* event) override;

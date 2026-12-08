@@ -28,6 +28,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QAbstractProxyModel>
 #include <QSortFilterProxyModel>
 #include <QWidgetAction>
 #include <log.h>
@@ -44,12 +45,10 @@ void DownloadProgressDelegate::paint(QPainter* painter,
                                      const QStyleOptionViewItem& option,
                                      const QModelIndex& index) const
 {
-  QModelIndex sourceIndex;
-
-  if (auto* proxy = dynamic_cast<QSortFilterProxyModel*>(m_List->model())) {
-    sourceIndex = proxy->mapToSource(index);
-  } else {
-    sourceIndex = index;
+  QModelIndex sourceIndex = index;
+  while (auto* proxy =
+             qobject_cast<const QAbstractProxyModel*>(sourceIndex.model())) {
+    sourceIndex = proxy->mapToSource(sourceIndex);
   }
 
   bool pendingDownload = (sourceIndex.row() >= m_Manager->numTotalDownloads());
@@ -163,15 +162,23 @@ void DownloadListView::setSourceModel(DownloadList* sourceModel)
   m_SourceModel = sourceModel;
 }
 
+int DownloadListView::downloadRow(const QModelIndex& index)
+{
+  QModelIndex i = index;
+  while (auto* proxy = qobject_cast<const QAbstractProxyModel*>(i.model())) {
+    i = proxy->mapToSource(i);
+  }
+  return i.row();
+}
+
 void DownloadListView::onDoubleClick(const QModelIndex& index)
 {
-  QModelIndex sourceIndex =
-      qobject_cast<QSortFilterProxyModel*>(model())->mapToSource(index);
-  if (m_Manager->getState(sourceIndex.row()) >= DownloadManager::STATE_READY)
-    emit installDownload(sourceIndex.row());
-  else if ((m_Manager->getState(sourceIndex.row()) == DownloadManager::STATE_PAUSED) ||
-           (m_Manager->getState(sourceIndex.row()) == DownloadManager::STATE_PAUSING))
-    emit resumeDownload(sourceIndex.row());
+  const int row = downloadRow(index);
+  if (m_Manager->getState(row) >= DownloadManager::STATE_READY)
+    emit installDownload(row);
+  else if ((m_Manager->getState(row) == DownloadManager::STATE_PAUSED) ||
+           (m_Manager->getState(row) == DownloadManager::STATE_PAUSING))
+    emit resumeDownload(row);
 }
 
 void DownloadListView::onHeaderCustomContextMenu(const QPoint& point)
@@ -220,12 +227,11 @@ void DownloadListView::resizeEvent(QResizeEvent* event)
 QList<int> DownloadListView::selectedDownloadRows(bool paused) const
 {
   QList<int> rows;
-  const auto* proxy = qobject_cast<QSortFilterProxyModel*>(model());
-  if (proxy == nullptr || selectionModel() == nullptr) {
+  if (selectionModel() == nullptr) {
     return rows;
   }
   for (const QModelIndex& index : selectionModel()->selectedRows()) {
-    const int row = proxy->mapToSource(index).row();
+    const int row = downloadRow(index);
     if (row < 0 || rows.contains(row)) {
       continue;
     }
@@ -251,10 +257,17 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
     if (deletable.size() > 1) {
       const QList<int> finished = selectedDownloadRows(false);
       QList<int> shown, hiddenRows;
+      QStringList installable;
       for (const int row : finished) {
         (m_Manager->isHidden(row) ? hiddenRows : shown).append(row);
+        installable.append(m_Manager->getFileName(row));
       }
 
+      if (!installable.isEmpty()) {
+        menu.addAction(tr("Install %1 Selected").arg(installable.size()), [=] {
+          emit installDownloads(installable);
+        });
+      }
       menu.addAction(tr("Delete %1 Selected Downloads...").arg(deletable.size()), [=] {
         issueDeleteSelected(deletable);
       });
@@ -274,16 +287,22 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
 
   try {
     if (index.row() >= 0) {
-      const int row =
-          qobject_cast<QSortFilterProxyModel*>(model())->mapToSource(index).row();
+      const int row = downloadRow(index);
       DownloadManager::DownloadState state = m_Manager->getState(row);
 
       hidden = m_Manager->isHidden(row);
 
       if (state >= DownloadManager::STATE_READY) {
-        menu.addAction(tr("Install"), [=] {
-          issueInstall(row);
-        });
+        menu.setDefaultAction(menu.addAction(
+            state == DownloadManager::STATE_INSTALLED ? tr("Reinstall") : tr("Install"),
+            [=] {
+              issueInstall(row);
+            }));
+        if (state == DownloadManager::STATE_INSTALLED) {
+          menu.addAction(tr("Show in Mod List"), [=] {
+            emit showInModList(row);
+          });
+        }
         if (m_Manager->isInfoIncomplete(row))
           menu.addAction(tr("Query Info"), [=] {
             issueQueryInfoMd5(row);
@@ -292,21 +311,20 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
           menu.addAction(tr("Visit on Nexus"), [=] {
             issueVisitOnNexus(row);
           });
-        menu.addAction(tr("Open File"), [=] {
+
+        QMenu* open = menu.addMenu(tr("Open"));
+        open->addAction(tr("Open File"), [=] {
           issueOpenFile(row);
         });
-        menu.addAction(tr("Open Meta File"), [=] {
+        open->addAction(tr("Open Meta File"), [=] {
           issueOpenMetaFile(row);
         });
-        menu.addAction(tr("Reveal in Explorer"), [=] {
+        open->addAction(tr("Reveal in Explorer"), [=] {
           issueOpenInDownloadsFolder(row);
         });
 
         menu.addSeparator();
 
-        menu.addAction(tr("Delete..."), [=] {
-          issueDelete(row);
-        });
         if (hidden)
           menu.addAction(tr("Un-Hide"), [=] {
             issueRestoreToView(row);
@@ -315,12 +333,15 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
           menu.addAction(tr("Hide"), [=] {
             issueRemoveFromView(row);
           });
-      } else if (state == DownloadManager::STATE_DOWNLOADING) {
-        menu.addAction(tr("Cancel"), [=] {
-          issueCancel(row);
+        menu.addAction(tr("Delete..."), [=] {
+          issueDelete(row);
         });
+      } else if (state == DownloadManager::STATE_DOWNLOADING) {
         menu.addAction(tr("Pause"), [=] {
           issuePause(row);
+        });
+        menu.addAction(tr("Cancel"), [=] {
+          issueCancel(row);
         });
         menu.addAction(tr("Reveal in Explorer"), [=] {
           issueOpenInDownloadsFolder(row);
@@ -328,14 +349,14 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
       } else if ((state == DownloadManager::STATE_PAUSED) ||
                  (state == DownloadManager::STATE_ERROR) ||
                  (state == DownloadManager::STATE_PAUSING)) {
-        menu.addAction(tr("Delete..."), [=] {
-          issueDelete(row);
-        });
         menu.addAction(tr("Resume"), [=] {
           issueResume(row);
         });
         menu.addAction(tr("Reveal in Explorer"), [=] {
           issueOpenInDownloadsFolder(row);
+        });
+        menu.addAction(tr("Delete..."), [=] {
+          issueDelete(row);
         });
       }
 
@@ -346,35 +367,38 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
     // display download-specific actions
   }
 
-  menu.addAction(tr("Delete Installed Downloads..."), [=] {
-    issueDeleteCompleted();
-  });
-  menu.addAction(tr("Delete Uninstalled Downloads..."), [=] {
-    issueDeleteUninstalled();
-  });
-  menu.addAction(tr("Delete All Downloads..."), [=] {
-    issueDeleteAll();
-  });
-  menu.addAction(tr("Mark Unused Downloads as Uninstalled..."), [=] {
-    emit markUnusedDownloads();
-  });
-
-  menu.addSeparator();
+  // the actions on every download, in two sub menus
+  QMenu* all = menu.addMenu(tr("All Downloads"));
   if (!hidden) {
-    menu.addAction(tr("Hide Installed..."), [=] {
+    all->addAction(tr("Hide Installed..."), [=] {
       issueRemoveFromViewCompleted();
     });
-    menu.addAction(tr("Hide Uninstalled..."), [=] {
+    all->addAction(tr("Hide Uninstalled..."), [=] {
       issueRemoveFromViewUninstalled();
     });
-    menu.addAction(tr("Hide All..."), [=] {
+    all->addAction(tr("Hide All..."), [=] {
       issueRemoveFromViewAll();
     });
   } else {
-    menu.addAction(tr("Un-Hide All..."), [=] {
+    all->addAction(tr("Un-Hide All..."), [=] {
       issueRestoreToViewAll();
     });
   }
+  all->addSeparator();
+  all->addAction(tr("Mark Unused Downloads as Uninstalled..."), [=] {
+    emit markUnusedDownloads();
+  });
+
+  QMenu* del = menu.addMenu(tr("Delete Downloads"));
+  del->addAction(tr("Delete Installed Downloads..."), [=] {
+    issueDeleteCompleted();
+  });
+  del->addAction(tr("Delete Uninstalled Downloads..."), [=] {
+    issueDeleteUninstalled();
+  });
+  del->addAction(tr("Delete All Downloads..."), [=] {
+    issueDeleteAll();
+  });
 
   menu.exec(viewport()->mapToGlobal(point));
 }
@@ -391,9 +415,7 @@ void DownloadListView::keyPressEvent(QKeyEvent* event)
   }
 
   if (selectionModel()->hasSelection()) {
-    const int row = qobject_cast<QSortFilterProxyModel*>(model())
-                        ->mapToSource(currentIndex())
-                        .row();
+    const int row = downloadRow(currentIndex());
     auto state = m_Manager->getState(row);
     if (state >= DownloadManager::STATE_READY) {
       if (event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return) {

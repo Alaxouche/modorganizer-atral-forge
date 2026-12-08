@@ -18,6 +18,8 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "mainwindow.h"
+#include "maintabs.h"
+#include "skselogstab.h"
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"
 #endif
@@ -343,6 +345,17 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
   if (!features.gameFeature<DataArchives>()) {
     ui->tabWidget->removeTab(ui->tabWidget->indexOf(ui->bsaTab));
   }
+
+  // logs of the script extender and its plugins
+  if (const QString extender = SkseLogsTab::extenderName(m_OrganizerCore);
+      !extender.isEmpty()) {
+    m_SkseLogsTab = new SkseLogsTab(m_OrganizerCore, extender, ui->tabWidget);
+    ui->tabWidget->addTab(m_SkseLogsTab, tr("%1 Logs").arg(extender));
+  }
+
+  // order and visibility of the tabs chosen in the settings, plugin tabs included
+  m_MainTabs = new MainTabs(ui->tabWidget, settings);
+  m_MainTabs->apply();
 
   settings.geometry().restoreState(ui->downloadView->header());
   settings.geometry().restoreState(ui->savegameList->header());
@@ -1233,6 +1246,11 @@ void MainWindow::showEvent(QShowEvent* event)
     ui->modList->refreshFilters();
     readSettings();
 
+    // the tab restored may be one hidden in the settings
+    if (m_MainTabs != nullptr) {
+      m_MainTabs->apply();
+    }
+
     // this needs to be connected here instead of in the constructor because the
     // actual changing of the stylesheet is done by MOApplication, which
     // connects its signal in runApplication() (in main.cpp), and that happens
@@ -2074,9 +2092,10 @@ void MainWindow::checkBSAList()
       }
     }
     if (warning) {
-      ui->tabWidget->setTabIcon(1, QIcon(":/MO/gui/warning"));
+      ui->tabWidget->setTabIcon(ui->tabWidget->indexOf(ui->bsaTab),
+                                QIcon(":/MO/gui/warning"));
     } else {
-      ui->tabWidget->setTabIcon(1, QIcon());
+      ui->tabWidget->setTabIcon(ui->tabWidget->indexOf(ui->bsaTab), QIcon());
     }
   }
 }
@@ -2266,6 +2285,8 @@ void MainWindow::on_tabWidget_currentChanged(int index)
     m_DataTab->activated();
   } else if (currentWidget == ui->savesTab) {
     m_SavesTab->refreshSaveList();
+  } else if (m_SkseLogsTab != nullptr && currentWidget == m_SkseLogsTab) {
+    m_SkseLogsTab->activated();
   }
 }
 
@@ -2785,6 +2806,8 @@ void MainWindow::on_actionSettings_triggered()
   const bool oldCheckForUpdates = settings.checkForUpdates();
   const int oldMaxDumps         = settings.diagnostics().maxCoreDumps();
   const bool oldBugChecks       = settings.nexus().bugChecks();
+  const bool oldIgnorePointless = settings.interface().ignorePointlessConflicts();
+  const QStringList oldPointless = settings.interface().pointlessPatterns();
 
   SettingsDialog dialog(&m_PluginContainer, settings, this);
   dialog.exec();
@@ -2818,6 +2841,14 @@ void MainWindow::on_actionSettings_triggered()
 
   // Schedule a problem check since diagnose plugins may have been enabled / disabled.
   scheduleCheckForProblems();
+
+  // conflicts counted again without or with the files no game reads
+  if (settings.interface().ignorePointlessConflicts() != oldIgnorePointless ||
+      (oldIgnorePointless && settings.interface().pointlessPatterns() != oldPointless)) {
+    for (unsigned int i = 0; i < ModInfo::getNumMods(); ++i) {
+      ModInfo::getByIndex(i)->clearCaches();
+    }
+  }
 
   fixCategories();
   ui->modList->refreshFilters();

@@ -1,10 +1,20 @@
 #include "settingsdialoggeneral.h"
 #include "categoriesdialog.h"
 #include "colortable.h"
+#include "maintabs.h"
+#include "pointlessfiles.h"
 #include "shared/appconfig.h"
 #include "ui_settingsdialog.h"
 #include <questionboxmemory.h>
 #include <utility.h>
+
+#include <QCheckBox>
+#include <QGroupBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 using namespace MOBase;
 
@@ -43,6 +53,9 @@ GeneralSettingsTab::GeneralSettingsTab(Settings& s, SettingsDialog& d)
   ui->installModNameBox->addItem(QObject::tr("Mod page title - File title"), "modfile");
   ui->installModNameBox->setCurrentIndex(std::max(
       0, ui->installModNameBox->findData(settings().interface().installModName())));
+
+  addTabsGroup();
+  addPointlessGroup();
 
   QObject::connect(ui->categoriesBtn, &QPushButton::clicked, [&] {
     onEditCategories();
@@ -90,6 +103,153 @@ void GeneralSettingsTab::update()
       ui->doubleClickPreviews->isChecked());
   settings().interface().setInstallModName(
       ui->installModNameBox->currentData().toString());
+
+  saveTabs();
+  savePointless();
+}
+
+void GeneralSettingsTab::addTabsGroup()
+{
+  MainTabs* tabs = MainTabs::instance();
+  if (tabs == nullptr) {
+    return;
+  }
+
+  auto* group  = new QGroupBox(QObject::tr("Tabs of the right pane"));
+  auto* layout = new QVBoxLayout(group);
+  layout->addWidget(new QLabel(
+      QObject::tr("Drag to change the order, uncheck to hide. Tabs added by plugins "
+                  "(like the Notes of MO2 Notes) are listed once they are loaded.")));
+
+  m_tabsList = new QListWidget;
+  m_tabsList->setDragDropMode(QAbstractItemView::InternalMove);
+  m_tabsList->setDefaultDropAction(Qt::MoveAction);
+  m_tabsList->setSelectionMode(QAbstractItemView::SingleSelection);
+
+  for (const MainTabs::Tab& t : tabs->tabs()) {
+    auto* item = new QListWidgetItem(t.caption);
+    item->setData(Qt::UserRole, t.id);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable |
+                   Qt::ItemIsDragEnabled);
+    item->setCheckState(t.visible ? Qt::Checked : Qt::Unchecked);
+    m_tabsList->addItem(item);
+  }
+  m_tabsList->setMaximumHeight(
+      m_tabsList->sizeHintForRow(0) * (m_tabsList->count() + 1) + 8);
+
+  auto* buttons = new QHBoxLayout;
+  auto* up      = new QPushButton(QObject::tr("Up"));
+  auto* down    = new QPushButton(QObject::tr("Down"));
+  buttons->addWidget(up);
+  buttons->addWidget(down);
+  buttons->addStretch(1);
+
+  auto move = [this](int by) {
+    const int row = m_tabsList->currentRow();
+    const int to  = row + by;
+    if (row < 0 || to < 0 || to >= m_tabsList->count()) {
+      return;
+    }
+    QListWidgetItem* item = m_tabsList->takeItem(row);
+    m_tabsList->insertItem(to, item);
+    m_tabsList->setCurrentRow(to);
+  };
+  QObject::connect(up, &QPushButton::clicked, [move] {
+    move(-1);
+  });
+  QObject::connect(down, &QPushButton::clicked, [move] {
+    move(1);
+  });
+
+  layout->addWidget(m_tabsList);
+  layout->addLayout(buttons);
+
+  // above the dialog and categories buttons and the spacer
+  ui->verticalLayout_8->insertWidget(std::max(0, ui->verticalLayout_8->count() - 2),
+                                     group);
+}
+
+void GeneralSettingsTab::saveTabs()
+{
+  MainTabs* tabs = MainTabs::instance();
+  if (tabs == nullptr || m_tabsList == nullptr) {
+    return;
+  }
+
+  std::vector<MainTabs::Tab> list;
+  for (int i = 0; i < m_tabsList->count(); ++i) {
+    const auto* item = m_tabsList->item(i);
+    list.push_back({item->data(Qt::UserRole).toString(), item->text(),
+                    item->checkState() == Qt::Checked});
+  }
+  tabs->set(list);
+}
+
+void GeneralSettingsTab::addPointlessGroup()
+{
+  auto* group  = new QGroupBox(QObject::tr("Files no game reads"));
+  auto* layout = new QVBoxLayout(group);
+
+  m_skipPointless = new QCheckBox(
+      QObject::tr("Do not install readmes, licenses and documentation folders"));
+  m_skipPointless->setToolTip(QObject::tr(
+      "Files matching the patterns below are left out when a mod is installed, "
+      "whatever the installer. A mod made of such files only is installed as it is."));
+  m_skipPointless->setChecked(settings().interface().skipPointlessFiles());
+
+  m_ignorePointless =
+      new QCheckBox(QObject::tr("Do not count them as conflicts in the mod list"));
+  m_ignorePointless->setToolTip(QObject::tr(
+      "Two mods both shipping a readme.txt are not shown as conflicting. The files "
+      "stay in the mods and in the Data tab."));
+  m_ignorePointless->setChecked(settings().interface().ignorePointlessConflicts());
+
+  auto* label = new QLabel(QObject::tr(
+      "One pattern per line, * and ? wildcards, {a,b} alternatives, case "
+      "insensitive.\n\"name\": a file in any folder, \"/name\": a file at the root "
+      "of the mod, \"name/\": a folder at the root of the mod."));
+  label->setWordWrap(true);
+
+  m_pointlessList = new QPlainTextEdit;
+  m_pointlessList->setPlainText(settings().interface().pointlessPatterns().join("\n"));
+  m_pointlessList->setMinimumHeight(120);
+  m_pointlessList->setMaximumHeight(180);
+
+  auto* reset = new QPushButton(QObject::tr("Default Patterns"));
+  QObject::connect(reset, &QPushButton::clicked, [this] {
+    m_pointlessList->setPlainText(pointlessfiles::defaultPatterns().join("\n"));
+  });
+  auto* buttons = new QHBoxLayout;
+  buttons->addWidget(reset);
+  buttons->addStretch(1);
+
+  layout->addWidget(m_skipPointless);
+  layout->addWidget(m_ignorePointless);
+  layout->addWidget(label);
+  layout->addWidget(m_pointlessList);
+  layout->addLayout(buttons);
+
+  ui->verticalLayout_8->insertWidget(std::max(0, ui->verticalLayout_8->count() - 2),
+                                     group);
+}
+
+void GeneralSettingsTab::savePointless()
+{
+  if (m_pointlessList == nullptr) {
+    return;
+  }
+
+  QStringList patterns;
+  for (const QString& line : m_pointlessList->toPlainText().split('\n')) {
+    if (!line.trimmed().isEmpty()) {
+      patterns.append(line.trimmed());
+    }
+  }
+
+  settings().interface().setSkipPointlessFiles(m_skipPointless->isChecked());
+  settings().interface().setIgnorePointlessConflicts(m_ignorePointless->isChecked());
+
+  settings().interface().setPointlessPatterns(patterns);
 }
 
 void GeneralSettingsTab::addLanguages()

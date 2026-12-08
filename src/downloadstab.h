@@ -9,6 +9,11 @@ class MainWindow;
 }
 class OrganizerCore;
 class DownloadListView;
+class QComboBox;
+class QLabel;
+class QSortFilterProxyModel;
+class QTimer;
+class ModListView;
 
 class DownloadsTab : public QObject
 {
@@ -26,11 +31,25 @@ private:
     DownloadListView* list;
     QCheckBox* showHidden;
     QLineEdit* filter;
+    ModListView* modList;
   };
 
   OrganizerCore& m_core;
   DownloadsTabUi ui;
   MOBase::FilterWidget m_filter;
+
+  // the status shown (all, not installed, installed, uninstalled, unfinished),
+  // between the list and the filter of the text
+  QSortFilterProxyModel* m_statusProxy = nullptr;
+  QComboBox* m_status                  = nullptr;
+
+  // how many downloads, their size, how many are not installed
+  QLabel* m_summary     = nullptr;
+  QTimer* m_summaryTimer = nullptr;
+
+  void updateSummary();
+  void installDownloads(const QStringList& fileNames);
+  void showInModList(int index);
 
   void refresh();
   void resumeDownload(int downloadIndex);

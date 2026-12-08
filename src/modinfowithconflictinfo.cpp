@@ -8,6 +8,8 @@
 #include "iplugingame.h"
 #include "moddatachecker.h"
 #include "organizercore.h"
+#include "pointlessfiles.h"
+#include "settings.h"
 #include "qdirfiletree.h"
 
 using namespace MOBase;
@@ -118,6 +120,14 @@ ModInfoWithConflictInfo::Conflicts ModInfoWithConflictInfo::doConflictCheck() co
     std::vector<FileEntryPtr> files = origin.getFiles();
     std::set<const DirectoryEntry*> checkedDirs;
 
+    // readmes, licenses and the like (pointlessfiles.h) are not conflicts
+    const pointlessfiles::Matcher* pointless = nullptr;
+    if (m_Core.settings().interface().ignorePointlessConflicts()) {
+      pointless =
+          &pointlessfiles::current(m_Core.settings().interface().pointlessPatterns());
+    }
+    std::size_t pointlessCount = 0;
+
     // for all files in this origin
     for (FileEntryPtr file : files) {
 
@@ -151,6 +161,12 @@ ModInfoWithConflictInfo::Conflicts ModInfoWithConflictInfo::doConflictCheck() co
       }
 
       auto alternatives = file->getAlternatives();
+      if (pointless != nullptr && !alternatives.empty() && !file->isFromArchive() &&
+          pointless->matchesFile(QString::fromStdWString(file->getRelativePath()))) {
+        ++pointlessCount;
+        continue;
+      }
+
       if ((alternatives.size() == 0) ||
           std::find(dataIDs.begin(), dataIDs.end(), alternatives.back().originID()) !=
               dataIDs.end()) {
@@ -223,6 +239,11 @@ ModInfoWithConflictInfo::Conflicts ModInfoWithConflictInfo::doConflictCheck() co
     }
 
     if (files.size() != 0) {
+      // a mod of documents only is not redundant
+      if (pointlessCount != 0 && pointlessCount == files.size()) {
+        providesAnything = true;
+      }
+
       if (!providesAnything)
         conflicts.m_CurrentConflictState = CONFLICT_REDUNDANT;
       else if (!conflicts.m_OverwriteList.empty() &&

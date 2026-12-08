@@ -41,6 +41,8 @@ class FilterList;
 class DataTab;
 class DownloadsTab;
 class SavesTab;
+class SkseLogsTab;
+class MainTabs;
 class BrowserDialog;
 
 class PluginListSortProxy;
@@ -273,6 +275,12 @@ private:
   std::unique_ptr<DataTab> m_DataTab;
   std::unique_ptr<DownloadsTab> m_DownloadsTab;
   std::unique_ptr<SavesTab> m_SavesTab;
+
+  // script extender logs (skselogstab.h), null for a game without one
+  SkseLogsTab* m_SkseLogsTab = nullptr;
+
+  // order and visibility of the tabs (maintabs.h)
+  MainTabs* m_MainTabs = nullptr;
 
   int m_OldProfileIndex;
 

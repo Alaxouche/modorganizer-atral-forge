@@ -713,6 +713,29 @@ public:
   QString installModName() const;
   void setInstallModName(const QString& s);
 
+  // tabs of the right pane (maintabs.h): ids in the order chosen, and the hidden
+  // ones; an empty order keeps the order of the window
+  //
+  QStringList mainTabsOrder() const;
+  void setMainTabsOrder(const QStringList& ids);
+  QStringList mainTabsHidden() const;
+  void setMainTabsHidden(const QStringList& ids);
+
+  // status shown in the download list (DownloadStatusFilter in downloadstab.h)
+  //
+  int downloadStatusFilter() const;
+  void setDownloadStatusFilter(int f);
+
+  // files that do nothing in the game (readmes, licenses, docs, pointlessfiles.h):
+  // left out when installing, and not counted as conflicts
+  //
+  bool skipPointlessFiles() const;
+  void setSkipPointlessFiles(bool b);
+  bool ignorePointlessConflicts() const;
+  void setIgnorePointlessConflicts(bool b);
+  QStringList pointlessPatterns() const;
+  void setPointlessPatterns(const QStringList& patterns);
+
   // filter widget options
   //
   MOBase::FilterWidget::Options filterOptions() const;

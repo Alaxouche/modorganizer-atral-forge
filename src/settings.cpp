@@ -24,6 +24,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "instancemanager.h"
 #include "modelutils.h"
 #include "serverinfo.h"
+#include "pointlessfiles.h"
 #include "settingsutilities.h"
 #include "shared/appconfig.h"
 #include <expanderwidget.h>
@@ -294,10 +295,23 @@ QString Settings::executablesBlacklist() const
                                             << "Discord.exe"
                                             << "GalaxyClient.exe"
                                             << "Spotify.exe"
-                                            << "Brave.exe")
+                                            << "Brave.exe"
+                                            << "nvngx_update.exe")
                                  .join(";");
 
-  return get<QString>(m_Settings, "Settings", "executable_blacklist", def);
+  QString list = get<QString>(m_Settings, "Settings", "executable_blacklist", def);
+
+  // helpers games start that never need the virtual file system, added to lists
+  // saved before they were known: the DLSS updater of NVIDIA's NGX runs about ten
+  // times at each start of Skyrim
+  static const QStringList always = {"nvngx_update.exe"};
+  for (const QString& exe : always) {
+    if (!list.split(";").contains(exe, Qt::CaseInsensitive)) {
+      list += (list.isEmpty() ? "" : ";") + exe;
+    }
+  }
+
+  return list;
 }
 
 bool Settings::isExecutableBlacklisted(const QString& s) const
@@ -2385,6 +2399,72 @@ QString InterfaceSettings::installModName() const
 void InterfaceSettings::setInstallModName(const QString& s)
 {
   set(m_Settings, "Settings", "install_mod_name", s);
+}
+
+QStringList InterfaceSettings::mainTabsOrder() const
+{
+  return get<QStringList>(m_Settings, "Settings", "main_tabs_order", {});
+}
+
+void InterfaceSettings::setMainTabsOrder(const QStringList& ids)
+{
+  set(m_Settings, "Settings", "main_tabs_order", ids);
+}
+
+QStringList InterfaceSettings::mainTabsHidden() const
+{
+  return get<QStringList>(m_Settings, "Settings", "main_tabs_hidden", {});
+}
+
+void InterfaceSettings::setMainTabsHidden(const QStringList& ids)
+{
+  set(m_Settings, "Settings", "main_tabs_hidden", ids);
+}
+
+int InterfaceSettings::downloadStatusFilter() const
+{
+  return get<int>(m_Settings, "Settings", "download_status_filter", 0);
+}
+
+void InterfaceSettings::setDownloadStatusFilter(int f)
+{
+  set(m_Settings, "Settings", "download_status_filter", f);
+}
+
+bool InterfaceSettings::skipPointlessFiles() const
+{
+  return get<bool>(m_Settings, "Settings", "skip_pointless_files", true);
+}
+
+void InterfaceSettings::setSkipPointlessFiles(bool b)
+{
+  set(m_Settings, "Settings", "skip_pointless_files", b);
+}
+
+bool InterfaceSettings::ignorePointlessConflicts() const
+{
+  return get<bool>(m_Settings, "Settings", "ignore_pointless_conflicts", true);
+}
+
+void InterfaceSettings::setIgnorePointlessConflicts(bool b)
+{
+  set(m_Settings, "Settings", "ignore_pointless_conflicts", b);
+}
+
+QStringList InterfaceSettings::pointlessPatterns() const
+{
+  return get<QStringList>(m_Settings, "Settings", "pointless_patterns",
+                          pointlessfiles::defaultPatterns());
+}
+
+void InterfaceSettings::setPointlessPatterns(const QStringList& patterns)
+{
+  // the default list is not written, so a later version can extend it
+  if (patterns == pointlessfiles::defaultPatterns()) {
+    remove(m_Settings, "Settings", "pointless_patterns");
+  } else {
+    set(m_Settings, "Settings", "pointless_patterns", patterns);
+  }
 }
 
 FilterWidget::Options InterfaceSettings::filterOptions() const
