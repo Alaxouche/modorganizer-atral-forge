@@ -1,4 +1,102 @@
-# Mod Organizer
+# Mod Organizer 2.5.3 beta 12, Atral Forge Version
+
+This is a fork of [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) made for very large modlists. It was built and measured on a Skyrim Special Edition list of about 3,600 mods, 3,500 plugins and 400,000 files, where the official build spends seconds on the UI thread at every refresh, installation and launch. This branch is also used with a Cyberpunk 2077 list.
+
+The fork keeps the behavior and the plugin API of the official build. Most changes make the same work faster. The rest are features and fixes listed below.
+
+## Branches
+
+| Branch | Base | Contents |
+|---|---|---|
+| `atral-forge-2.5.3` | upstream `master` at `4ba22f0d` (the code of 2.5.3 beta 12) | everything listed in this file |
+| `atral-forge-2.5.2` | tag `v2.5.2` (the official 2.5.2 release) | the same changes, and more: right pane tabs (SKSE logs, Updates, Overwrite), author and bug columns, faster mod toggles and installations, lower memory use, more fixes; see the README of that branch |
+| `master` | upstream `master` | unchanged |
+
+Most of this branch is ported from the 2.5.2 branch.
+
+## Compatibility
+
+- The fork builds `ModOrganizer.exe` only. It replaces the exe of an official 2.5.3 beta 11 or beta 12 installation and uses the DLLs, Qt runtime and plugins of that build as they are.
+- The version resource says 2.5.3 beta 12 with the prerelease flag, as the official beta does, so plugins and the update checks see the official version. The window title, the about dialog, the exe description and the first log line say "Atral Forge Version". The about dialog and the log also give the git revision of the build.
+- Nothing changes in uibase or in the plugin API.
+- The official usvfs works. Two launch optimizations use functions that the official usvfs does not have (`usvfsVirtualLinkDirectoryListing` and `usvfsVirtualLinkReserve`). MO2 looks them up at run time and, when they are missing, builds the VFS the official way.
+- New settings are stored in `ModOrganizer.ini` under `[Settings]`: `install_mod_name` and `window_icon`.
+
+## Changes
+
+Times are from the 3,600 mod list on the 2.5.2 branch, where these changes were first made and measured.
+
+### Startup and refresh
+
+- **Download folder.** A refresh no longer parses every `.meta` file of the download folder. What a `.meta` file holds is kept, keyed by the write time and size the folder listing already gives. The creation times used to sort by date are kept with it.
+- **Mod `meta.ini` files.** A full refresh no longer parses every `meta.ini`. What a file holds is kept for as long as its write time and size stay the same (about 1.5 s saved for 3,900 mods). QSettings stays the only reader of the file.
+- **First refresh.** The `.meta` and `meta.ini` files are read on `refresh_thread_count` threads instead of one at a time on the UI thread (3 to 6 s saved).
+- **Startup prefetch.** While the Python plugins load, another thread reads the `meta.ini` files, the `.meta` files and the plugins, so the first refresh finds them in its caches and in the system cache.
+- **Thread pools.** The pools polled with a 1 ms sleep, which lasts up to 15.6 ms on Windows. They now wait until a thread is freed. A refresh went from about 6.2 s to 1.5 s.
+- **Small costs removed from every refresh.** The enabled archives are converted once per refresh instead of once per mod. The mod counter no longer runs the conflict check of every mod. `updateBSAList()` collects the active plugin names once instead of walking every plugin for every archive.
+
+### Plugin list
+
+- **Plugin headers.** A forced refresh no longer opens every plugin. What the headers hold, the blueprint flag and the form and header versions included, is kept for as long as the directory structure shows the same time for the file. ESP::File stays the only parser.
+- **Forced refresh.** Each correction of the order read from disk notified the views and every `onPluginMoved` listener. bsplugins sent each move back through `setPriority()`, which made the refresh after a run take seconds. A forced refresh now reports the result once, at the end. The number of moves is logged.
+- **Moves.** `setPluginPriority()` and `fixPluginRelationships()` no longer copy every plugin entry to count them, and the moved plugin is looked up in the masters instead of compared with each one.
+- **Fewer refreshes.** After a run, the plugin list is not refreshed a second time when the plugin list files still hold what the first refresh saved. Enabling a mod with no plugin or archive at its root no longer refreshes the plugin list.
+
+### Launching a program
+
+- **VFS reuse.** MO2 keeps the mapping the VFS was built from and the write time of every folder in it. When nothing changed, the VFS of the last launch is reused. When only the overwrite folder and the mappings after it gained files, as after a game, only those are linked again. Anything else rebuilds as before; the reason is logged at debug level.
+- **VFS from the walk.** The walk that records the folder times also lists the files, and gives these listings to usvfs (`usvfsVirtualLinkDirectoryListing`) instead of letting usvfs read every mod folder again. The walk runs on up to 8 threads. VFS build: 11.7-12.1 s to 7.9-8.3 s.
+- **VFS tree size.** usvfs keeps the tree in shared memory that starts at 4 MiB and is doubled, with a full copy of the tree, each time it is full: six times for 400,000 entries. MO2 now sizes it once before linking, from the file counts of the directory structure (`usvfsVirtualLinkReserve`). The log line of the build says whether the tree was sized ahead.
+
+### Several Mod Organizer installations
+
+- **One primary process per folder.** The primary process key and the VFS instance name include a hash of the folder of `ModOrganizer.exe`. Mod Organizers installed in different folders (one per game or modlist) can now run at the same time, and each receives its own `nxm` links. The VFS reuse check only counts Mod Organizers of the same folder.
+- **Messages from other processes.** They are received on their own thread. When the UI thread was busy for more than 5 s, an `nxm` link was lost with "failed to receive data from secondary process".
+
+### Features
+
+- **Permanent deletion.** Removing mods or downloads asks whether to use the Recycle Bin (the default) or delete them permanently, which is much faster for large mods. The choice is asked every time. `IModList::removeMod` still uses the Recycle Bin.
+- **Proposed mod name.** Settings > General > "Name proposed when installing": the mod page title (the default), the file title, or both. The name of an installed mod that a download updates still wins.
+- **Window icon.** Settings > General > Window icon sets an `.ico`, `.png` or `.svg` file as the icon of every Mod Organizer window and its taskbar button, to tell installations apart. The file is copied into the instance folder as `window_icon.<ext>`.
+- **LOOT button.** Hidden when the game has no sort mechanism.
+
+### Fixes
+
+- **`msvcp140_atomic_wait.dll`.** The thread pools and the VFS walk wait with `WaitOnAddress` from Windows. With `std::atomic::wait`, MO2 needed a DLL that the official build does not ship, and did not start without it.
+
+### Diagnostics
+
+- Plugins that take 100 ms or more to load or initialize are logged, with their name.
+- Plugin callbacks that take 100 ms or more are logged, with the plugin name.
+
+### Environment variables
+
+These are for testing and troubleshooting. None is needed in normal use.
+
+| Variable | Effect |
+|---|---|
+| `MO2_VFS_NO_LISTING` | link the VFS from disk, without the listings of the walk |
+| `MO2_VFS_NO_RESERVE` | do not size the VFS tree before linking |
+| `MO2_VFS_REUSE_IGNORE_OTHERS` | ignore other Mod Organizers in the VFS reuse check (for test copies with their own VFS name) |
+| `MO2_VERIFY_VFS_REUSE=1` | build a new tree at each reuse and compare it with the reused one |
+| `MO2_VERIFY_VFS_LISTING=1` | link everything from disk again and compare the trees |
+| `MO2_VERIFY_META_CACHE` | compare the cached `.meta`, `meta.ini` and plugin header data with a fresh parse |
+
+## Credits
+
+Mod Organizer 2 is the work of its authors and contributors; see the upstream README below. This fork is under the same license (GPL-3.0).
+
+The permanent deletion, proposed install name and hidden LOOT button take ideas from the ModdingLinked and Senjay forks of MO2. They were written again for this fork, and no code was copied.
+
+## Building
+
+Build it as upstream Mod Organizer at `4ba22f0d`, with [mob](https://github.com/modorganizer2/mob) and the dependencies of that commit.
+
+---
+
+The upstream README follows.
+
+## Mod Organizer
 
 Mod Organizer (MO) is a tool for managing mod collections of arbitrary size. It is specifically designed for people who like to experiment with mods and thus need an easy and reliable way to install and uninstall them.
 Mod Organizer 2 is a mod manager created by Tannin to support 64-bit games like Skyrim Special Edition and Fallout 4 in addition to all the 32-bit games MO1 already supported.
@@ -7,7 +105,7 @@ Tannin discontinued the project when he was hired by the Nexus team to develop t
 MO2 was not completed and was left with many issues. LePresidente managed to fix it to a usable state by himself after SkyrimSE came out, adding support for it, and releasing v2.0.8.
 The project took up speed again after a few more coders showed up in late 2017, and a lot of progress has been made.
 
-## Help Wanted!
+### Help Wanted!
 Mod Organizer 2 is an open project in the hands of the community, there are problems that need to be solved and things that could be added. MO2 really needs developers and if you have the programming skills and some free time you can really improve the experience of the modding community.
 
 To have more information, please join the open MO2 Development Discord server: [Mod Organizer 2](https://discord.gg/ewUVAqyrQX)
@@ -17,25 +115,25 @@ If you want to submit your code changes, please use a good formatting style like
 
 Through the work of a few people of the community MO2 has come quite far, now it needs some more of those people to go further.
 
-## Reporting Issues:
+### Reporting Issues:
 Issues should be reported to the GitHub page or on the open Discord server: [Mod Organizer 2](https://discord.gg/ewUVAqyrQX). Here is also where dev builds are tested, bugs are reported and investigated, suggestions are discussed and a lot more.
 
 Credits to Tannin, LePresidente, Silarn, erasmux, AL12, LostDragonist, AnyOldName3, isa, Holt59, Project579, przester, Qudix, RJ, Jonathan Feenstra and many others for the development.
 
-## Download Location
+### Download Location
 
 * on [GitHub.com](https://github.com/Modorganizer2/modorganizer/releases)
 * on [NexusMods.com](https://www.nexusmods.com/site/mods/6)
 
-## Old Download Location
+### Old Download Location
 
 * [TanninOne/modorganizer/releases](https://github.com/TanninOne/modorganizer/releases)
 
-## Building
+### Building
 
 Please refer to [Modorganizer2/mob](https://github.com/modorganizer2/mob) for build instructions.
 
-## Other Repositories
+### Other Repositories
 
 MO2 consists of multiple repositories on GitHub. The mob project will download them automatically as required. They should however also be buildable individually.
 Here is a complete list:
@@ -89,6 +187,6 @@ Here is a complete list:
 * https://github.com/ModOrganizer2/modorganizer-uibase
 * https://github.com/ModOrganizer2/usvfs
 
-### Unused Repositories
+#### Unused Repositories
 * https://github.com/ModOrganizer2/modorganizer-hookdll
 * https://github.com/TanninOne/modorganizer-tool_nmmimport
