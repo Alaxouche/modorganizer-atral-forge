@@ -64,6 +64,13 @@ public:
    **/
   void sendMessage(const QString& message);
 
+  /**
+   * a short id of this installation (the folder of ModOrganizer.exe), so
+   * Mod Organizers installed in different folders, such as one per game, do
+   * not share the primary process key nor the VFS instance name
+   **/
+  static QString installationId();
+
 signals:
 
   /**

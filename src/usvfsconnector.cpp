@@ -19,6 +19,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "usvfsconnector.h"
 #include "envmodule.h"
+#include "multiprocess.h"
 #include "organizercore.h"
 #include "settings.h"
 #include "shared/util.h"
@@ -29,6 +30,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTemporaryFile>
 #include <algorithm>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <qstandardpaths.h>
 #include <scopeguard.h>
@@ -37,6 +39,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <usvfs/usvfs.h>
 
 #include <tlhelp32.h>
+
+// WaitOnAddress and WakeByAddressAll
+#pragma comment(lib, "Synchronization.lib")
 
 static const char SHMID[] = "mod_organizer_instance";
 using namespace MOBase;
@@ -146,7 +151,11 @@ UsvfsConnector::UsvfsConnector()
 
   usvfsParameters* params = usvfsCreateParameters();
 
-  usvfsSetInstanceName(params, SHMID);
+  // one VFS per installation: a Mod Organizer of another folder (another game)
+  // running a program at the same time must not share or replace this one
+  const std::string instanceName =
+      std::string(SHMID) + "_" + MOMultiProcess::installationId().toStdString();
+  usvfsSetInstanceName(params, instanceName.c_str());
   usvfsSetDebugMode(params, false);
   usvfsSetLogLevel(params, logLevel);
   usvfsSetCrashDumpType(params, dumpType);
@@ -159,7 +168,7 @@ UsvfsConnector::UsvfsConnector()
              " . instance: {}\n"
              " . log: {}\n"
              " . dump: {} ({})",
-             SHMID, usvfsLogLevelToString(logLevel), dumpPath.c_str(),
+             instanceName, usvfsLogLevelToString(logLevel), dumpPath.c_str(),
              usvfsCrashDumpTypeToString(dumpType));
 
   usvfsCreateVFS(params);
@@ -300,13 +309,40 @@ bool otherInstanceRunning()
     return true;
   }
 
+  // only a Mod Organizer of this folder shares this VFS instance name; one
+  // that cannot be inspected counts as running
+  wchar_t ownPath[MAX_PATH * 4] = {};
+  DWORD ownSize                 = static_cast<DWORD>(std::size(ownPath));
+  const bool haveOwn =
+      QueryFullProcessImageNameW(GetCurrentProcess(), 0, ownPath, &ownSize) != FALSE;
+
   bool found = false;
   PROCESSENTRY32W entry{};
   entry.dwSize = sizeof(entry);
   for (BOOL more = Process32FirstW(snapshot, &entry); more && !found;
        more      = Process32NextW(snapshot, &entry)) {
-    found = entry.th32ProcessID != self &&
-            _wcsicmp(entry.szExeFile, L"ModOrganizer.exe") == 0;
+    if (entry.th32ProcessID == self ||
+        _wcsicmp(entry.szExeFile, L"ModOrganizer.exe") != 0) {
+      continue;
+    }
+
+    found = true;
+    if (!haveOwn) {
+      continue;
+    }
+
+    HANDLE process =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+    if (process == nullptr) {
+      continue;
+    }
+
+    wchar_t path[MAX_PATH * 4] = {};
+    DWORD size                 = static_cast<DWORD>(std::size(path));
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+      found = _wcsicmp(path, ownPath) == 0;
+    }
+    CloseHandle(process);
   }
 
   CloseHandle(snapshot);
@@ -488,9 +524,11 @@ void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
 
     // the folders of a mapping are noted before it is linked
     if (walked != nullptr) {
+      // WaitOnAddress rather than std::atomic::wait, which comes from
+      // msvcp140_atomic_wait.dll: neither MO2 nor every Visual C++ runtime ships it
       for (size_t done = walked->finished.load(); !walked->done[i].load();
            done        = walked->finished.load()) {
-        walked->finished.wait(done);
+        WaitOnAddress(&walked->finished, &done, sizeof(done), INFINITE);
       }
     }
 
@@ -619,7 +657,7 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
         results.isListed[i] = isListed;
         results.done[i].store(true);
         ++results.finished;
-        results.finished.notify_all();
+        WakeByAddressAll(&results.finished);
       }
     });
   }
