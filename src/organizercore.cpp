@@ -1776,6 +1776,62 @@ void OrganizerCore::onDirectoryRefreshed()
 
   emit directoryStructureReady();
 
+  // diagnostics only: how much of the private memory is live heap blocks and how
+  // much is freed blocks the heaps keep, a few seconds after each refresh
+  static const bool heapReport = qEnvironmentVariableIsSet("MO2_HEAP_REPORT");
+  if (heapReport) {
+    QTimer::singleShot(5000, [] {
+      HANDLE heaps[64];
+      const DWORD count = GetProcessHeaps(64, heaps);
+      for (DWORD h = 0; h < std::min<DWORD>(count, 64); ++h) {
+        std::uint64_t busy = 0, freeBytes = 0, blocks = 0, regions = 0;
+        std::map<std::size_t, std::uint64_t> bySize;
+        if (!HeapLock(heaps[h])) {
+          continue;
+        }
+        PROCESS_HEAP_ENTRY e{};
+        while (HeapWalk(heaps[h], &e)) {
+          if (e.wFlags & PROCESS_HEAP_ENTRY_BUSY) {
+            busy += e.cbData;
+            ++blocks;
+            if (e.cbData < 4096) {
+              bySize[e.cbData / 16 * 16] += e.cbData;
+            } else {
+              // large blocks by power of two, as 1xxxxx
+              std::size_t p = 4096;
+              while (p * 2 <= e.cbData) {
+                p *= 2;
+              }
+              bySize[1000000000 + p] += e.cbData;
+            }
+          } else if (e.wFlags & PROCESS_HEAP_REGION) {
+            ++regions;
+          } else if (!(e.wFlags & PROCESS_HEAP_UNCOMMITTED_RANGE)) {
+            freeBytes += e.cbData;
+          }
+        }
+        HeapUnlock(heaps[h]);
+        if (busy < 1024 * 1024) {
+          continue;
+        }
+        std::vector<std::pair<std::uint64_t, std::size_t>> top;
+        for (auto&& [size, bytes] : bySize) {
+          top.emplace_back(bytes, size);
+        }
+        std::sort(top.rbegin(), top.rend());
+        std::string sizes;
+        for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 20); ++i) {
+          const std::size_t s = top[i].second;
+          sizes += s >= 1000000000 ? std::format(" >={}K:{}MB", (s - 1000000000) >> 10,
+                                                 top[i].first >> 20)
+                                   : std::format(" {}B:{}MB", s, top[i].first >> 20);
+        }
+        log::info("heap {}: busy {} MB in {} blocks, free {} MB; by size{}", h,
+                  busy >> 20, blocks, freeBytes >> 20, sizes);
+      }
+    });
+  }
+
   // the authors of the mods installed from Nexus, once a session, a little after the
   // start so that it does not compete with it
   if (!m_AuthorsAsked) {
