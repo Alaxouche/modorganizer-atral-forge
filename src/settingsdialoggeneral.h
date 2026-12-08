@@ -6,6 +6,7 @@
 #include "settingsdialog.h"
 
 class QCheckBox;
+class QLabel;
 class QListWidget;
 class QPlainTextEdit;
 
@@ -16,7 +17,22 @@ public:
 
   void update();
 
+  // gives every window, and those opened later, the icon of the settings (the icon of
+  // the exe when there is none or it cannot be read)
+  static void applyWindowIcon(const Settings& settings);
+
 private:
+  // icon of the windows: the file chosen, copied into the instance folder on Ok; empty
+  // with m_iconChanged for the icon of the exe
+  QLabel* m_iconPreview = nullptr;
+  QLabel* m_iconName    = nullptr;
+  QString m_iconSource;
+  bool m_iconChanged = false;
+
+  void addIconGroup();
+  void showIcon(const QString& path);
+  void saveIcon();
+
   // tabs of the right pane (maintabs.h), null without a main window
   QListWidget* m_tabsList = nullptr;
 

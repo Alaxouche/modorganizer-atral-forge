@@ -74,6 +74,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "selectiondialog.h"
 #include "serverinfo.h"
 #include "settingsdialog.h"
+#include "settingsdialoggeneral.h"
 #include "shared/appconfig.h"
 #include "spawn.h"
 #include "statusbar.h"
@@ -270,6 +271,10 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
   MOShared::SetThisThreadName("main");
 
   ui->setupUi(this);
+  if (!settings.interface().windowIcon().isEmpty()) {
+    // the icon chosen in the settings, for this window and the ones opened later
+    GeneralSettingsTab::applyWindowIcon(settings);
+  }
   languageChange(settings.interface().language());
   ui->statusBar->setup(ui, settings);
 

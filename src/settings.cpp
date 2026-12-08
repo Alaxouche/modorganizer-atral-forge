@@ -2406,6 +2406,20 @@ void InterfaceSettings::setInstallModName(const QString& s)
   set(m_Settings, "Settings", "install_mod_name", s);
 }
 
+QString InterfaceSettings::windowIcon() const
+{
+  return get<QString>(m_Settings, "Settings", "window_icon", "");
+}
+
+void InterfaceSettings::setWindowIcon(const QString& path)
+{
+  if (path.isEmpty()) {
+    remove(m_Settings, "Settings", "window_icon");
+  } else {
+    set(m_Settings, "Settings", "window_icon", path);
+  }
+}
+
 QStringList InterfaceSettings::mainTabsOrder() const
 {
   return get<QStringList>(m_Settings, "Settings", "main_tabs_order", {});
