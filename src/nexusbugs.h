@@ -90,7 +90,8 @@ private:
   void startCount();
   void poll();
   void done(const QString& result);
-  void failed(const QString& why, bool retry);
+  // counts: whether it is one of the 3 failures in a row that stop the reading
+  void failed(const QString& why, bool retry, bool counts = true);
 };
 
 #endif  // MODORGANIZER_NEXUSBUGS_INCLUDED

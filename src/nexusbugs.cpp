@@ -64,7 +64,7 @@ window.__mo2bugs = null;
   const open = list => list.filter(s => !closed.some(c => s.startsWith(c))).length;
   const first = await get(null, 1);
   if (!first.table) {
-    if (first.text.includes('Bug reporting disabled')) return '-';
+    if (/Bug reporting (?:is )?(?:disabled|private)/i.test(first.text)) return '-';
     if (first.text.includes('not allowed') || first.text.includes('Mod not found')) {
       return 'none';
     }
@@ -332,7 +332,8 @@ void NexusBugs::done(const QString& result)
     return;
   }
   if (result.startsWith("error")) {
-    failed(result, false);
+    // a page of this mod Nexus answered with something unknown: the next mod
+    failed(result, false, false);
     return;
   }
   m_Poll.stop();
@@ -352,13 +353,13 @@ void NexusBugs::done(const QString& result)
   schedule(m_Asked.empty() ? backgroundPause : askedPause);
 }
 
-void NexusBugs::failed(const QString& why, bool retry)
+void NexusBugs::failed(const QString& why, bool retry, bool counts)
 {
   m_Poll.stop();
   m_State = State::Idle;
   log::warn("could not read the bug reports of '{}' on Nexus: {}", m_Current.modName,
             why);
-  if (++m_Failures >= 3) {
+  if (counts && ++m_Failures >= 3) {
     log::warn("reading bug reports on Nexus failed 3 times in a row, it stops until MO2 "
               "starts again");
     m_Stopped = true;
