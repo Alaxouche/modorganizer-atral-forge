@@ -141,7 +141,11 @@ namespace
     const QPalette& palette = w->palette();
     const QColor back       = palette.color(QPalette::Active, QPalette::Window);
     const QColor text       = palette.color(QPalette::Active, QPalette::WindowText);
-    const QString applied   = back.name() + text.name();
+    // the window handle is part of the key: Qt replaces the native window of a top-level
+    // widget when a child first needs another surface type (QtWebEngine, OpenGL), and
+    // the new window starts with the default title bar
+    const QString applied = back.name() + text.name() + QString::number(
+                                                            reinterpret_cast<quintptr>(hwnd), 16);
     if (w->property(titleBarProperty).toString() == applied) {
       return;
     }
