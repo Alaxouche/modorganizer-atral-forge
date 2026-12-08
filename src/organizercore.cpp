@@ -538,7 +538,10 @@ void OrganizerCore::createDefaultProfile()
 
 void OrganizerCore::prepareVFS()
 {
-  m_USVFS.updateMapping(fileMapping(m_CurrentProfile->name(), QString()));
+  const auto fileCounts = m_DirectoryStructure != nullptr
+                              ? m_DirectoryStructure->originFileCounts()
+                              : std::vector<std::pair<std::wstring, size_t>>();
+  m_USVFS.updateMapping(fileMapping(m_CurrentProfile->name(), QString()), &fileCounts);
 }
 
 void OrganizerCore::updateVFSParams(log::Levels logLevel,
@@ -2378,7 +2381,11 @@ bool OrganizerCore::beforeRun(
   }
 
   try {
-    m_USVFS.updateMapping(fileMapping(profileName, customOverwrite));
+    // the files of each mod, to size the VFS tree before linking it
+    const auto fileCounts = m_DirectoryStructure != nullptr
+                                ? m_DirectoryStructure->originFileCounts()
+                                : std::vector<std::pair<std::wstring, size_t>>();
+    m_USVFS.updateMapping(fileMapping(profileName, customOverwrite), &fileCounts);
     m_USVFS.updateForcedLibraries(forcedLibraries);
   } catch (const UsvfsConnectorException& e) {
     log::debug("{}", e.what());

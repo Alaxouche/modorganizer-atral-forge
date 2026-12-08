@@ -31,6 +31,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTemporaryFile>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <format>
 #include <iomanip>
 #include <iterator>
 #include <memory>
@@ -38,6 +39,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <scopeguard.h>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 #include <usvfs.h>
 
 #include <tlhelp32.h>
@@ -320,6 +322,22 @@ LinkDirectoryListing linkDirectoryListing()
   return f;
 }
 
+// usvfsVirtualLinkReserve, which only the usvfs builds that can size the tree up front
+// have; MO2_VFS_NO_RESERVE leaves the tree to grow by doubling, as before
+using LinkReserve = BOOL(WINAPI*)(size_t, size_t);
+
+LinkReserve linkReserve()
+{
+  static const LinkReserve f = [] {
+    if (qEnvironmentVariableIsSet("MO2_VFS_NO_RESERVE")) {
+      return LinkReserve(nullptr);
+    }
+    return reinterpret_cast<LinkReserve>(
+        GetProcAddress(GetModuleHandleW(L"usvfs_x64.dll"), "usvfsVirtualLinkReserve"));
+  }();
+  return f;
+}
+
 bool otherInstanceRunning()
 {
   // for tests on a copy with its own instance name, next to a real MO2
@@ -566,14 +584,36 @@ void UsvfsConnector::linkMappings(const MappingType& mapping, size_t from,
     ++value;
     keepAlive();
 
+    // Once every mapping is walked, the tree is given the room what is left to link
+    // needs: usvfs otherwise doubles it, copying it whole, each time it is full, and
+    // the last doublings of a large setup took a third of the linking.
+    if (walked != nullptr && walked->reservedAt < 0 && linkReserve() != nullptr &&
+        walked->finished.load() == mapping.size()) {
+      size_t entries = 0, chars = 0;
+      for (size_t j = i; j < mapping.size(); ++j) {
+        entries += walked->entries[j];
+        chars += walked->chars[j];
+      }
+      linkReserve()(entries, chars);
+      walked->reservedAt = static_cast<std::ptrdiff_t>(i);
+    }
+
     // the folders of a mapping are noted before it is linked
-    if (walked != nullptr) {
+    if (walked != nullptr && !walked->done[i].load()) {
+      const auto waitStart = std::chrono::steady_clock::now();
       while (!walked->done[i].load()) {
         keepAlive();
         // a short wait, so that the window is not left for long
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
+      walked->waitTime += std::chrono::steady_clock::now() - waitStart;
     }
+    const auto linkStart = std::chrono::steady_clock::now();
+    ON_BLOCK_EXIT([&] {
+      if (walked != nullptr) {
+        walked->linkTime += std::chrono::steady_clock::now() - linkStart;
+      }
+    });
 
     const unsigned int flags =
         (map.createTarget ? LINKFLAG_CREATETARGET : 0) | LINKFLAG_RECURSIVE;
@@ -614,7 +654,9 @@ std::string UsvfsConnector::dumpTree()
   return dump;
 }
 
-void UsvfsConnector::updateMapping(const MappingType& mapping)
+void UsvfsConnector::updateMapping(
+    const MappingType& mapping,
+    const std::vector<std::pair<std::wstring, size_t>>* fileCounts)
 {
   const auto start = std::chrono::high_resolution_clock::now();
   const auto msSinceStart = [&start] {
@@ -689,6 +731,8 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   results.done = std::make_unique<std::atomic<bool>[]>(mapping.size());
   results.listings.resize(mapping.size());
   results.isListed.assign(mapping.size(), 0);
+  results.entries.assign(mapping.size(), 0);
+  results.chars.assign(mapping.size(), 0);
   const bool wantListings = linkDirectoryListing() != nullptr;
 
   std::atomic<size_t> next      = 0;
@@ -704,6 +748,15 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
                                     wantListings ? &results.listings[i] : nullptr,
                                     &isListed);
         results.isListed[i] = isListed;
+        if (isListed) {
+          const std::wstring& listing = results.listings[i];
+          for (size_t at = 0; at < listing.size() && listing[at] != L'\0';
+               at = listing.find(L'\0', at) + 1) {
+            const size_t end = listing.find(L'\0', at);
+            ++results.entries[i];
+            results.chars[i] += sources[i].size() + 1 + (end - at);
+          }
+        }
         results.done[i].store(true);
         ++results.finished;
       }
@@ -721,6 +774,45 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   });
 
   usvfsClearVirtualMappings();
+
+  // The tree is sized before linking from the files the directory structure counts in
+  // each mapped folder: the walk only ends with the linking, too late for it. About one
+  // folder for eight files, and 64 characters for a path below its mod folder.
+  if (fileCounts != nullptr && linkReserve() != nullptr) {
+    const auto key = [](std::wstring path) {
+      std::replace(path.begin(), path.end(), L'/', L'\\');
+      while (!path.empty() && path.back() == L'\\') {
+        path.pop_back();
+      }
+      return lowerCase(path.c_str());
+    };
+
+    std::unordered_map<std::wstring, size_t> counts;
+    counts.reserve(fileCounts->size());
+    for (const auto& [path, count] : *fileCounts) {
+      counts.emplace(key(path), count);
+    }
+
+    size_t entries = 0, chars = 0;
+    for (size_t i = 0; i < mapping.size(); ++i) {
+      if (!mapping[i].isDirectory) {
+        continue;
+      }
+      const auto it = counts.find(key(sources[i]));
+      if (it != counts.end()) {
+        const size_t n = it->second + it->second / 8;
+        entries += n;
+        chars += n * (sources[i].size() + 1 + 64);
+      }
+    }
+
+    if (entries > 0) {
+      linkReserve()(entries, chars);
+      results.reservedAt = 0;
+      log::debug("VFS tree reserved for {} entries, {} characters", entries, chars);
+    }
+  }
+
   linkMappings(mapping, 0, true, &results);
 
   for (std::thread& walker : walkers) {
@@ -736,8 +828,16 @@ void UsvfsConnector::updateMapping(const MappingType& mapping)
   m_OtherInstanceCheck.start();
 
   const auto listed = std::count(results.isListed.begin(), results.isListed.end(), 1);
-  log::info("VFS built from {} mappings ({} from listings) and {} folders in {} ms",
-            mapping.size(), listed, m_LastFolders.size(), msSinceStart());
+  using std::chrono::duration_cast;
+  using std::chrono::milliseconds;
+  log::info("VFS built from {} mappings ({} from listings) and {} folders in {} ms "
+            "(linking {} ms, waiting for the walk {} ms, tree reserved {})",
+            mapping.size(), listed, m_LastFolders.size(), msSinceStart(),
+            duration_cast<milliseconds>(results.linkTime).count(),
+            duration_cast<milliseconds>(results.waitTime).count(),
+            results.reservedAt < 0
+                ? std::string("never")
+                : std::format("before mapping #{}", results.reservedAt));
 
   // checks only: links everything from the disk again and compares the trees
   static const bool verifyListing = qEnvironmentVariableIsSet("MO2_VERIFY_VFS_LISTING");

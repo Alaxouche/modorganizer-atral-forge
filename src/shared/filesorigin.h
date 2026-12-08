@@ -36,6 +36,12 @@ public:
   std::vector<FileEntryPtr> getFiles() const;
   FileEntryPtr findFile(FileIndex index) const;
 
+  size_t fileCount() const
+  {
+    std::scoped_lock lock(m_Mutex);
+    return m_Files.size();
+  }
+
   void enable(bool enabled, DirectoryStats& stats);
   void enable(bool enabled);
 

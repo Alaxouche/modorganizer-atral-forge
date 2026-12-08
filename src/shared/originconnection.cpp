@@ -70,6 +70,19 @@ const FilesOrigin* OriginConnection::findByID(OriginID ID) const
   }
 }
 
+std::vector<std::pair<std::wstring, size_t>>
+OriginConnection::pathsAndFileCounts() const
+{
+  std::scoped_lock lock(m_Mutex);
+
+  std::vector<std::pair<std::wstring, size_t>> result;
+  result.reserve(m_Origins.size());
+  for (const auto& [id, origin] : m_Origins) {
+    result.emplace_back(origin.getPath(), origin.fileCount());
+  }
+  return result;
+}
+
 FilesOrigin& OriginConnection::getByName(const std::wstring& name)
 {
   std::scoped_lock lock(m_Mutex);

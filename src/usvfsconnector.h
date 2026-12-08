@@ -30,8 +30,11 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QThread>
 #include <QTimer>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <memory>
+#include <utility>
+#include <vector>
 #include <filemapping.h>
 #include <log.h>
 #include <usvfsparameters.h>
@@ -84,7 +87,11 @@ public:
   UsvfsConnector();
   ~UsvfsConnector();
 
-  void updateMapping(const MappingType& mapping);
+  // fileCounts, the path of each origin of the directory structure and how many files
+  // it has, sizes the tree before it is linked
+  void updateMapping(
+      const MappingType& mapping,
+      const std::vector<std::pair<std::wstring, size_t>>* fileCounts = nullptr);
 
   void updateParams(MOBase::log::Levels logLevel, env::CoreDumpTypes coreDumpType,
                     const QString& crashDumpsPath, std::chrono::seconds spawnDelay,
@@ -151,6 +158,14 @@ private:
     std::vector<std::wstring> listings;
     // whether listings[i] holds all of mapping i
     std::vector<char> isListed;
+    // what listings[i] holds: entries, and the characters of their full source paths
+    std::vector<size_t> entries;
+    std::vector<size_t> chars;
+    // the mapping before which the tree was reserved, or -1
+    std::ptrdiff_t reservedAt = -1;
+    // time spent by the linking thread in usvfs, and waiting for the walkers
+    std::chrono::steady_clock::duration linkTime{};
+    std::chrono::steady_clock::duration waitTime{};
   };
 
   // `walked`, if given, waits for each mapping to be walked before linking it, and links

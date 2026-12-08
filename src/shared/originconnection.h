@@ -36,6 +36,9 @@ public:
 
   void changeNameLookup(const std::wstring& oldName, const std::wstring& newName);
 
+  // the path of every origin and how many files it has
+  std::vector<std::pair<std::wstring, size_t>> pathsAndFileCounts() const;
+
 private:
   std::atomic<OriginID> m_NextID;
   std::map<OriginID, FilesOrigin> m_Origins;
