@@ -968,6 +968,44 @@ BOOL WINAPI usvfsVirtualLinkDirectoryListing(LPCWSTR source, LPCWSTR destination
   }
 }
 
+BOOL WINAPI usvfsVirtualLinkReserve(size_t entries, size_t chars)
+{
+  // what an entry takes in the tree, measured on two setups (91k entries in 41 MB,
+  // 403k in 190 MB): its node, the allocator's headers, and about two bytes per
+  // character of its source path, for its link target and its name kept twice (in the
+  // node and as the key of its parent's map); an eighth more for the overwritten
+  // entries the links leave free
+  constexpr size_t BytesPerEntry = 240;
+  constexpr size_t BytesPerChar  = 2;
+
+  try {
+    size_t bytes = entries * BytesPerEntry + chars * BytesPerChar;
+    bytes += bytes / 8;
+    if (context->redirectionTable().reserve(bytes)) {
+      size_t size = 0, freeBytes = 0;
+      context->redirectionTable().memoryUse(size, freeBytes);
+      spdlog::get("usvfs")->info("tree reserved for {} entries, {} chars: size {}, free {}",
+                                 entries, chars, size, freeBytes);
+      context->updateParameters();
+    }
+    return TRUE;
+  } catch (const std::exception& e) {
+    spdlog::get("usvfs")->error("failed to reserve the tree {}", e.what());
+    SetLastError(ERROR_INVALID_DATA);
+    return FALSE;
+  }
+}
+
+BOOL WINAPI usvfsGetTreeMemory(size_t* size, size_t* freeBytes)
+{
+  if (size == nullptr || freeBytes == nullptr) {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  context->redirectionTable().memoryUse(*size, *freeBytes);
+  return TRUE;
+}
+
 BOOL WINAPI usvfsCreateProcessHooked(LPCWSTR lpApplicationName, LPWSTR lpCommandLine,
                                      LPSECURITY_ATTRIBUTES lpProcessAttributes,
                                      LPSECURITY_ATTRIBUTES lpThreadAttributes,

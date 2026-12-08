@@ -34,7 +34,10 @@ can load it; the MO2 Atral Forge executable also uses the one function it adds.
    thread is a `thread_local`.
 4. **`usvfsVirtualLinkDirectoryListing`**, which links a directory from a listing its
    caller already made (MO2 walks its mods to refresh them) instead of reading the disk
-   again. The tree is the same, node for node.
+   again. The tree is the same, node for node. **`usvfsVirtualLinkReserve`** sizes the
+   shared memory of the tree once before linking, from a count of entries and path
+   characters: it was doubled, and the whole tree copied, each time it was full (six
+   times for 400,000 entries in 256 MiB), which took a third of the linking.
 5. **An INI cache.** `GetPrivateProfileString` makes Windows open, read and scan the
    whole file for every key. The hooks answer from a parsed copy while the file is
    unchanged, as Windows would, and leave anything else to Windows.

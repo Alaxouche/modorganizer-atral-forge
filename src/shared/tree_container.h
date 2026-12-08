@@ -238,6 +238,50 @@ public:
     }
   }
 
+  /**
+   * @brief makes room for freeBytes more bytes at once: a block that has less free is
+   * replaced by one large enough, still a power of two times the current size, so the
+   * tree is copied once instead of at each doubling while it is filled
+   * @return true if a new block was made
+   **/
+  bool reserve(size_t freeBytes)
+  {
+    if (m_TreeMeta->outdated) {
+      reassign();
+    }
+
+    const size_t size     = m_SHM->get_size();
+    const size_t freeNow  = m_SHM->get_free_memory();
+    const size_t used     = size - freeNow;
+    // createSHM takes the size as an unsigned int
+    const size_t maxSize  = size_t(1) << 31;
+    if (freeNow >= freeBytes || size >= maxSize) {
+      return false;
+    }
+
+    size_t newSize = size * 2;
+    while (newSize < maxSize && newSize - used < freeBytes) {
+      newSize *= 2;
+    }
+
+    std::vector<std::string> deadSHMNames;
+    createNewBlock(deadSHMNames, newSize);
+    for (const std::string& name : deadSHMNames) {
+      spdlog::get("usvfs")->info("destroying {0}", name);
+      bi::shared_memory_object::remove(name.c_str());
+    }
+    return true;
+  }
+
+  /**
+   * @return the size of the current block and how much of it is free
+   **/
+  void memoryUse(size_t& size, size_t& freeBytes) const
+  {
+    size      = m_SHM->get_size();
+    freeBytes = m_SHM->get_free_memory();
+  }
+
   void getBuffer(void*& buffer, size_t& bufferSize) const
   {
     buffer     = m_SHM->get_address();
@@ -623,9 +667,10 @@ private:
     return false;
   }
 
-  // creates a new block and activates it, throws on failure
+  // creates a new block and activates it, throws on failure; twice the current size
+  // unless a size is given
   //
-  void createNewBlock(std::vector<std::string>& deadSHMNames)
+  void createNewBlock(std::vector<std::string>& deadSHMNames, size_t size = 0)
   {
     // the current block is now considered stale, so make sure other processes
     // are aware of it and try to find the new block
@@ -639,7 +684,7 @@ private:
     const std::string nextName = followupName(m_SHMName);
     spdlog::get("usvfs")->info("creating {0}", nextName);
 
-    SharedMemoryT* shm = createSHM(nextName, m_SHM->get_size() * 2);
+    SharedMemoryT* shm = createSHM(nextName, size != 0 ? size : m_SHM->get_size() * 2);
 
     if (!shm) {
       // this shouldn't happen

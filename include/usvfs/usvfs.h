@@ -102,6 +102,21 @@ extern "C"
                                                          LPCWSTR listing);
 
   /**
+   * make room in the tree, before linking, for entries more files and directories
+   * whose full source paths take chars characters in all. The tree lives in a shared
+   * memory block that is otherwise doubled, and copied, each time it is full while
+   * links are added; this makes one block of the size needed instead. Nothing else
+   * changes: a wrong estimate only means more doublings, or memory left unused.
+   */
+  DLLEXPORT BOOL WINAPI usvfsVirtualLinkReserve(size_t entries, size_t chars);
+
+  /**
+   * the size of the shared memory block that holds the tree, and how much of it is
+   * free
+   */
+  DLLEXPORT BOOL WINAPI usvfsGetTreeMemory(size_t* size, size_t* freeBytes);
+
+  /**
    * connect to a virtual filesystem as a controller, without hooking the calling
    * process. Please note that you can only be connected to one vfs, so this will
    * silently disconnect from a previous vfs.
