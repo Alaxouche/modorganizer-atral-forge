@@ -28,6 +28,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QElapsedTimer>
 #include <QProgressDialog>
 #include <QTemporaryFile>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <iomanip>
 #include <memory>
@@ -191,8 +192,13 @@ UsvfsConnector::UsvfsConnector()
 
   m_OtherInstanceCheck.setInterval(2000);
   connect(&m_OtherInstanceCheck, &QTimer::timeout, this, [this] {
+    if (m_HasLastMapping && !m_OtherInstanceResult.isRunning()) {
+      m_OtherInstanceResult.setFuture(QtConcurrent::run(&otherInstanceRunning));
+    }
+  });
+  connect(&m_OtherInstanceResult, &QFutureWatcher<bool>::finished, this, [this] {
     // said once, when it makes the next launch rebuild
-    if (m_HasLastMapping && otherInstanceRunning()) {
+    if (m_HasLastMapping && m_OtherInstanceResult.result()) {
       log::info("another Mod Organizer is running: the next launch rebuilds the VFS");
       forgetLastMapping();
     }

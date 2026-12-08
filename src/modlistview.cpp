@@ -178,6 +178,8 @@ ModListView::ModListView(QWidget* parent)
 
 void ModListView::refresh()
 {
+  m_markerCache.clear();
+  m_scrollbar->invalidateMarks();
   updateGroupByProxy();
 }
 
@@ -796,6 +798,21 @@ void ModListView::setup(OrganizerCore& core, CategoryFactory& factory, MainWindo
   connect(m_sortProxy, &ModListSortProxy::filterInvalidated, this,
           &ModListView::updateModCount);
 
+  // the cached marker colors follow the rows
+  {
+    auto clear = [this] {
+      m_markerCache.clear();
+    };
+    connect(m_sortProxy, &QAbstractItemModel::dataChanged, this, clear);
+    connect(m_sortProxy, &QAbstractItemModel::layoutChanged, this, clear);
+    connect(m_sortProxy, &QAbstractItemModel::modelReset, this, clear);
+    connect(m_sortProxy, &QAbstractItemModel::rowsInserted, this, clear);
+    connect(m_sortProxy, &QAbstractItemModel::rowsRemoved, this, clear);
+    connect(m_sortProxy, &QAbstractItemModel::rowsMoved, this, clear);
+    connect(this, &QTreeView::expanded, this, clear);
+    connect(this, &QTreeView::collapsed, this, clear);
+  }
+
   connect(header(), &QHeaderView::sortIndicatorChanged, [=](int, Qt::SortOrder) {
     verticalScrollBar()->repaint();
   });
@@ -1089,8 +1106,10 @@ void ModListView::setOverwriteMarkers(const QModelIndexList& indexes)
       insert(m_markers.archiveLooseOverwritten, info->getModArchiveLooseOverwritten());
     }
   }
+  m_markerCache.clear();
   dataChanged(model()->index(0, 0),
               model()->index(model()->rowCount(), model()->columnCount()));
+  m_scrollbar->invalidateMarks();
   verticalScrollBar()->repaint();
 }
 
@@ -1116,6 +1135,9 @@ void ModListView::refreshMarkersAndPlugins()
     modIndices.push_back(idx.data(ModList::IndexRole).toInt());
   }
   m_core->pluginList()->highlightPlugins(modIndices, *m_core->directoryStructure());
+  if (auto* bar = dynamic_cast<ViewMarkingScrollBar*>(ui.pluginList->verticalScrollBar())) {
+    bar->invalidateMarks();
+  }
   ui.pluginList->verticalScrollBar()->repaint();
 }
 
@@ -1137,14 +1159,30 @@ void ModListView::setHighlightedMods(const std::vector<unsigned int>& pluginIndi
       }
     }
   }
+  m_markerCache.clear();
   dataChanged(model()->index(0, 0),
               model()->index(model()->rowCount(), model()->columnCount()));
+  m_scrollbar->invalidateMarks();
   verticalScrollBar()->repaint();
 }
 
 QColor ModListView::markerColor(const QModelIndex& index) const
 {
   unsigned int modIndex = index.data(ModList::IndexRole).toInt();
+
+  // the same for every column; a collapsed separator averages all its mods, and the
+  // delegate asks for each of its cells
+  if (const auto it = m_markerCache.constFind(modIndex); it != m_markerCache.constEnd()) {
+    return *it;
+  }
+  const QColor color = computeMarkerColor(index, modIndex);
+  m_markerCache.insert(modIndex, color);
+  return color;
+}
+
+QColor ModListView::computeMarkerColor(const QModelIndex& index,
+                                       unsigned int modIndex) const
+{
   bool highligth = m_markers.highlight.find(modIndex) != m_markers.highlight.end();
   bool overwrite = m_markers.overwrite.find(modIndex) != m_markers.overwrite.end();
   bool archiveOverwrite =

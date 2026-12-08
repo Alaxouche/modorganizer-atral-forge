@@ -76,13 +76,27 @@ ModInfoRegular::~ModInfoRegular()
 
 bool ModInfoRegular::isEmpty() const
 {
+  if (const int known = m_EmptyState.load(); known >= 0) {
+    return known == 1;
+  }
+
+  bool empty = false;
   QDirIterator iter(m_Path, QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs);
-  if (!iter.hasNext())
-    return true;
-  iter.next();
-  if ((iter.fileName() == "meta.ini") && !iter.hasNext())
-    return true;
-  return false;
+  if (!iter.hasNext()) {
+    empty = true;
+  } else {
+    iter.next();
+    empty = (iter.fileName() == "meta.ini") && !iter.hasNext();
+  }
+
+  m_EmptyState.store(empty ? 1 : 0);
+  return empty;
+}
+
+void ModInfoRegular::diskContentModified()
+{
+  m_EmptyState.store(-1);
+  ModInfoWithConflictInfo::diskContentModified();
 }
 
 ModInfoRegular::MetaData ModInfoRegular::readMetaData(const QString& metaPath)

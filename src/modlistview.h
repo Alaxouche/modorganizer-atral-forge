@@ -1,6 +1,7 @@
 #ifndef MODLISTVIEW_H
 #define MODLISTVIEW_H
 
+#include <QHash>
 #include <map>
 #include <set>
 #include <vector>
@@ -104,6 +105,10 @@ public:
   void scrollToAndSelect(const QModelIndex& index);
   void scrollToAndSelect(const QModelIndexList& indexes,
                          const QModelIndex& current = QModelIndex());
+
+  // selects the mod, its separator expanded, and scrolls to it
+  //
+  void selectMod(const QString& modName) { onModInstalled(modName); }
 
   // refresh the view (to call when settings have been changed)
   //
@@ -286,6 +291,7 @@ private:  // private functions
   // retrieve the marker color for the given index
   //
   QColor markerColor(const QModelIndex& index) const;
+  QColor computeMarkerColor(const QModelIndex& index, unsigned int modIndex) const;
 
   // retrieve the mod flags for the given index
   //
@@ -345,6 +351,10 @@ public:  // member variables
 
   MarkerInfos m_markers;
   ViewMarkingScrollBar* m_scrollbar;
+
+  // marker color by mod index, cleared when the markers, the model, the expanded rows
+  // or the settings change
+  mutable QHash<unsigned int, QColor> m_markerCache;
 
   bool m_inDragMoveEvent = false;
 

@@ -24,6 +24,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "executableinfo.h"
 #include <QDebug>
 #include <QFile>
+#include <QFutureWatcher>
 #include <QList>
 #include <QString>
 #include <QThread>
@@ -123,8 +124,11 @@ private:
   std::vector<MappedFolder> m_LastFolders;
   size_t m_TailStart = 0;
 
-  // a tree built by another MO2 sharing the instance name cannot be told apart
+  // a tree built by another MO2 sharing the instance name cannot be told apart; the
+  // process list is read on a pool thread (CreateToolhelp32Snapshot took up to 5 s on
+  // the UI thread on a loaded machine)
   QTimer m_OtherInstanceCheck;
+  QFutureWatcher<bool> m_OtherInstanceResult;
 
   void forgetLastMapping();
   Reuse howToReuse(const MappingType& mapping);

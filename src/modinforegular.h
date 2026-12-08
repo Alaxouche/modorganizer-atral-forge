@@ -1,6 +1,7 @@
 #ifndef MODINFOREGULAR_H
 #define MODINFOREGULAR_H
 
+#include <atomic>
 #include <limits>
 
 #include "modinfowithconflictinfo.h"
@@ -26,6 +27,9 @@ public:
   virtual bool isRegular() const override { return true; }
 
   virtual bool isEmpty() const override;
+
+  // the cached isEmpty() is read again
+  virtual void diskContentModified() override;
 
   bool isAlternate() { return m_IsAlternate; }
   bool isConverted() { return m_Converted; }
@@ -415,6 +419,11 @@ public:
   void saveMetaSoon();
 
   void readMeta() override;
+
+private:
+  // isEmpty() lists the folder: Python plugins ask ModList::state of every mod, which
+  // asks it each time (34 UI freezes, 48 s in a week of logs); -1 not known yet
+  mutable std::atomic<int> m_EmptyState{-1};
 
 private:
   // what a meta.ini holds, as readMeta() uses it
