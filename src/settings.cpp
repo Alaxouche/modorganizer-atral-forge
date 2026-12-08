@@ -1128,6 +1128,11 @@ void WidgetSettings::restoreTreeExpandState(QTreeView* tv, int role) const
   }
 }
 
+std::optional<QVariantList> WidgetSettings::treeExpandState(const QTreeView* tv) const
+{
+  return getOptional<QVariantList>(m_Settings, "Widgets", indexSettingName(tv));
+}
+
 std::optional<int> WidgetSettings::index(const QComboBox* cb) const
 {
   return getOptional<int>(m_Settings, "Widgets", indexSettingName(cb));

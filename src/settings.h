@@ -190,6 +190,9 @@ public:
   void saveTreeExpandState(const QTreeView* tv, int role = Qt::DisplayRole);
   void restoreTreeExpandState(QTreeView* tv, int role = Qt::DisplayRole) const;
 
+  // the values saved by saveTreeExpandState(), if any
+  std::optional<QVariantList> treeExpandState(const QTreeView* tv) const;
+
   // selected index for a combobox
   //
   std::optional<int> index(const QComboBox* cb) const;

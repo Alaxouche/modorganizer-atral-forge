@@ -451,6 +451,11 @@ void ModListView::scrollToAndSelect(const QModelIndexList& indexes,
 
 void ModListView::refreshExpandedItems()
 {
+  // expanding a row lays the view out again and sizes the columns to their
+  // contents over every row; with a layout pending, expand only records the row
+  // and the view is laid out once
+  scheduleDelayedItemsLayout();
+
   auto* model = m_sortProxy->sourceModel();
   for (auto i = 0; i < model->rowCount(); ++i) {
     auto idx = model->index(i, 0);
@@ -914,7 +919,18 @@ void ModListView::restoreState(const Settings& s)
   s.geometry().restoreState(header());
 
   s.widgets().restoreIndex(ui.groupBy);
-  s.widgets().restoreTreeExpandState(this);
+
+  // as restoreTreeExpandState(), but laid out once instead of once per
+  // separator (7 s with 133 separators and 3,900 rows)
+  if (auto expanded = s.widgets().treeExpandState(this)) {
+    collapseAll();
+    scheduleDelayedItemsLayout();
+    for (const auto& index : flatIndex(model())) {
+      if (expanded->contains(index.data(Qt::DisplayRole))) {
+        expand(index);
+      }
+    }
+  }
 
   m_filters->restoreState(s);
 }
