@@ -1,6 +1,8 @@
 #include "multiprocess.h"
 #include "utility.h"
 #include <QApplication>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QLocalSocket>
 #include <log.h>
 #include <report.h>
@@ -10,10 +12,29 @@ static const int s_Timeout = 5000;
 
 using MOBase::reportError;
 
+QString MOMultiProcess::installationId()
+{
+  static const QString id = [] {
+    const QString dir = QDir::toNativeSeparators(
+                            QDir::cleanPath(QCoreApplication::applicationDirPath()))
+                            .toLower();
+    return QString::fromLatin1(
+        QCryptographicHash::hash(dir.toUtf8(), QCryptographicHash::Sha1)
+            .toHex()
+            .left(16));
+  }();
+  return id;
+}
+
+static QString primaryKey()
+{
+  return QString::fromLatin1(s_Key) + "-" + MOMultiProcess::installationId();
+}
+
 MOMultiProcess::MOMultiProcess(bool allowMultiple, QObject* parent)
     : QObject(parent), m_Ephemeral(false), m_OwnsSM(false)
 {
-  m_SharedMem.setKey(s_Key);
+  m_SharedMem.setKey(primaryKey());
 
   if (!m_SharedMem.create(1)) {
     if (m_SharedMem.error() == QSharedMemory::AlreadyExists) {
@@ -32,7 +53,7 @@ MOMultiProcess::MOMultiProcess(bool allowMultiple, QObject* parent)
   }
 
   if (m_OwnsSM) {
-    auto* server = new MOMultiProcessServer(s_Key);
+    auto* server = new MOMultiProcessServer(primaryKey());
     server->moveToThread(&m_ServerThread);
     connect(&m_ServerThread, &QThread::finished, server, &QObject::deleteLater);
     connect(server, &MOMultiProcessServer::messageReceived, this,
@@ -68,7 +89,7 @@ void MOMultiProcess::sendMessage(const QString& message)
     }
 
     // other process may be just starting up
-    socket.connectToServer(s_Key, QIODevice::WriteOnly);
+    socket.connectToServer(primaryKey(), QIODevice::WriteOnly);
     connected = socket.waitForConnected(s_Timeout);
   }
 

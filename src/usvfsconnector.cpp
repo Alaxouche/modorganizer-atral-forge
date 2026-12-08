@@ -19,6 +19,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "usvfsconnector.h"
 #include "envmodule.h"
+#include "multiprocess.h"
 #include "organizercore.h"
 #include "settings.h"
 #include "shared/util.h"
@@ -31,6 +32,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <qstandardpaths.h>
 #include <scopeguard.h>
@@ -148,7 +150,11 @@ UsvfsConnector::UsvfsConnector()
 
   usvfsParameters* params = usvfsCreateParameters();
 
-  usvfsSetInstanceName(params, SHMID);
+  // one VFS per installation: a Mod Organizer of another folder (another game)
+  // running a program at the same time must not share or replace this one
+  const std::string instanceName =
+      std::string(SHMID) + "_" + MOMultiProcess::installationId().toStdString();
+  usvfsSetInstanceName(params, instanceName.c_str());
   usvfsSetDebugMode(params, false);
   usvfsSetLogLevel(params, logLevel);
   usvfsSetCrashDumpType(params, dumpType);
@@ -161,7 +167,7 @@ UsvfsConnector::UsvfsConnector()
              " . instance: {}\n"
              " . log: {}\n"
              " . dump: {} ({})",
-             SHMID, usvfsLogLevelToString(logLevel), dumpPath.c_str(),
+             instanceName, usvfsLogLevelToString(logLevel), dumpPath.c_str(),
              usvfsCrashDumpTypeToString(dumpType));
 
   usvfsCreateVFS(params);
@@ -328,13 +334,40 @@ bool otherInstanceRunning()
     return true;
   }
 
+  // only a Mod Organizer of this folder shares this VFS instance name; one
+  // that cannot be inspected counts as running
+  wchar_t ownPath[MAX_PATH * 4] = {};
+  DWORD ownSize                 = static_cast<DWORD>(std::size(ownPath));
+  const bool haveOwn =
+      QueryFullProcessImageNameW(GetCurrentProcess(), 0, ownPath, &ownSize) != FALSE;
+
   bool found = false;
   PROCESSENTRY32W entry{};
   entry.dwSize = sizeof(entry);
   for (BOOL more = Process32FirstW(snapshot, &entry); more && !found;
        more      = Process32NextW(snapshot, &entry)) {
-    found = entry.th32ProcessID != self &&
-            _wcsicmp(entry.szExeFile, L"ModOrganizer.exe") == 0;
+    if (entry.th32ProcessID == self ||
+        _wcsicmp(entry.szExeFile, L"ModOrganizer.exe") != 0) {
+      continue;
+    }
+
+    found = true;
+    if (!haveOwn) {
+      continue;
+    }
+
+    HANDLE process =
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+    if (process == nullptr) {
+      continue;
+    }
+
+    wchar_t path[MAX_PATH * 4] = {};
+    DWORD size                 = static_cast<DWORD>(std::size(path));
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+      found = _wcsicmp(path, ownPath) == 0;
+    }
+    CloseHandle(process);
   }
 
   CloseHandle(snapshot);
