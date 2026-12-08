@@ -2431,6 +2431,40 @@ void InterfaceSettings::setDownloadStatusFilter(int f)
   set(m_Settings, "Settings", "download_status_filter", f);
 }
 
+QStringList InterfaceSettings::defaultExtraDataFolders()
+{
+  // Base Object Swapper 4, Keyword Item Distributor 5, AnimObject Swapper 3 and
+  // Crafting Recipe Distributor 5 (see powerofthree's Config Updater)
+  return {"BaseObjectSwapper", "KeywordItemDistributor", "AnimObjectSwapper",
+          "CraftingRecipeDistributor"};
+}
+
+QStringList InterfaceSettings::extraDataFolders() const
+{
+  return get<QStringList>(m_Settings, "Settings", "extra_data_folders",
+                          defaultExtraDataFolders());
+}
+
+int InterfaceSettings::skseLogsScope() const
+{
+  return get<int>(m_Settings, "Settings", "skse_logs_scope", 0);
+}
+
+void InterfaceSettings::setSkseLogsScope(int scope)
+{
+  set(m_Settings, "Settings", "skse_logs_scope", scope);
+}
+
+qint64 InterfaceSettings::lastGameLaunch() const
+{
+  return get<qint64>(m_Settings, "Settings", "last_game_launch", 0);
+}
+
+void InterfaceSettings::setLastGameLaunch(qint64 msecs)
+{
+  set(m_Settings, "Settings", "last_game_launch", msecs);
+}
+
 bool InterfaceSettings::skipPointlessFiles() const
 {
   return get<bool>(m_Settings, "Settings", "skip_pointless_files", true);

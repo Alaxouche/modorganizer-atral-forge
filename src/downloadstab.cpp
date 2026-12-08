@@ -7,7 +7,10 @@
 #include "modlistview.h"
 #include "unuseddownloads.h"
 #include <QApplication>
-#include <QComboBox>
+#include <QButtonGroup>
+#include <QHBoxLayout>
+#include <QSet>
+#include <QToolButton>
 #include <QLabel>
 #include <QLocale>
 #include <QSortFilterProxyModel>
@@ -32,7 +35,8 @@ enum StatusFilter
   StatusNotInstalled,
   StatusInstalled,
   StatusUninstalled,
-  StatusUnfinished
+  StatusUnfinished,
+  StatusOld
 };
 
 // keeps the downloads of one status; rows are the download manager's
@@ -48,6 +52,17 @@ public:
     if (status != m_status) {
       m_status = status;
       invalidateFilter();
+    }
+  }
+
+  // download indexes that have a newer file of the same mod downloaded
+  void setOld(QSet<int> old)
+  {
+    if (old != m_old) {
+      m_old = std::move(old);
+      if (m_status == StatusOld) {
+        invalidateFilter();
+      }
     }
   }
 
@@ -67,6 +82,8 @@ protected:
       return state == DownloadManager::STATE_UNINSTALLED;
     case StatusUnfinished:
       return state < DownloadManager::STATE_READY;
+    case StatusOld:
+      return m_old.contains(row);
     default:
       return true;
     }
@@ -75,6 +92,7 @@ protected:
 private:
   DownloadManager& m_manager;
   int m_status = StatusAll;
+  QSet<int> m_old;
 };
 
 }  // namespace
@@ -103,45 +121,66 @@ DownloadsTab::DownloadsTab(OrganizerCore& core, Ui::MainWindow* mwui)
                                           statusProxy->mapToSource(right));
   });
 
-  // status filter and summary, beside the text filter
-  m_status = new QComboBox;
-  m_status->addItem(tr("All"), StatusAll);
-  m_status->addItem(tr("Not installed"), StatusNotInstalled);
-  m_status->addItem(tr("Installed"), StatusInstalled);
-  m_status->addItem(tr("Uninstalled"), StatusUninstalled);
-  m_status->addItem(tr("Unfinished"), StatusUnfinished);
-  m_status->setToolTip(tr("Show only the downloads with this status."));
-  m_status->setCurrentIndex(
-      std::max(0, m_status->findData(m_core.settings().interface().downloadStatusFilter())));
-  statusProxy->setStatus(m_status->currentData().toInt());
+  // status chips with their counts, beside the refresh button, and the size of the
+  // downloads listed on the right
+  auto* chips = new QWidget;
+  chips->setObjectName("downloadStatusChips");
+  chips->setStyleSheet(
+      "#downloadStatusChips QToolButton { border: 1px solid palette(mid);"
+      " border-radius: 10px; padding: 2px 9px; background: transparent; }"
+      "#downloadStatusChips QToolButton:hover { border-color: palette(highlight); }"
+      "#downloadStatusChips QToolButton:checked { background: palette(highlight);"
+      " color: palette(highlighted-text); border-color: palette(highlight); }");
+  auto* chipsLayout = new QHBoxLayout(chips);
+  chipsLayout->setContentsMargins(0, 0, 0, 0);
+  chipsLayout->setSpacing(4);
+  m_status = new QButtonGroup(this);
+  m_status->setExclusive(true);
+  const std::pair<int, QString> tips[] = {
+      {StatusAll, tr("Every download listed")},
+      {StatusNotInstalled, tr("Downloaded and never installed")},
+      {StatusInstalled, tr("Installed")},
+      {StatusUninstalled, tr("Installed once, then removed")},
+      {StatusUnfinished, tr("Downloading, paused or failed")},
+      {StatusOld, tr("Older files of a mod whose newer file is also downloaded (same Nexus "
+                     "mod and file name, lower file id): usually safe to hide or delete")}};
+  for (const auto& [id, tip] : tips) {
+    auto* b = new QToolButton;
+    b->setCheckable(true);
+    b->setToolTip(tip);
+    b->setCursor(Qt::PointingHandCursor);
+    m_status->addButton(b, id);
+    chipsLayout->addWidget(b);
+  }
+  int status = m_core.settings().interface().downloadStatusFilter();
+  if (m_status->button(status) == nullptr) {
+    status = StatusAll;
+  }
+  m_status->button(status)->setChecked(true);
+  statusProxy->setStatus(status);
 
   m_summary = new QLabel;
-  m_summary->setToolTip(tr("Downloads listed (hidden ones only when shown), their "
-                           "size, and how many are not installed."));
+  m_summary->setToolTip(tr("Size of the downloads listed"));
+  m_summary->setEnabled(false);
 
-  if (auto* row = mwui->horizontalLayout_16) {
-    const int filterAt = row->indexOf(ui.filter);
-    row->insertWidget(std::max(0, filterAt), m_status);
-    // the spacer after the hidden box becomes the summary
+  if (auto* row = mwui->horizontalLayout) {
     for (int i = 0; i < row->count(); ++i) {
       if (row->itemAt(i)->spacerItem() != nullptr) {
         delete row->takeAt(i);
-        row->insertWidget(i, m_summary, 1);
+        row->insertWidget(i, chips);
+        row->insertStretch(i + 1, 1);
+        row->insertWidget(i + 2, m_summary);
         break;
       }
     }
     for (int i = 0; i < row->count(); ++i) {
-      row->setStretch(i, row->itemAt(i)->widget() == m_summary ||
-                                 row->itemAt(i)->widget() == ui.filter
-                             ? 1
-                             : 0);
+      row->setStretch(i, row->itemAt(i)->spacerItem() != nullptr ? 1 : 0);
     }
   }
 
-  connect(m_status, &QComboBox::currentIndexChanged, this, [this, statusProxy] {
-    const int status = m_status->currentData().toInt();
-    statusProxy->setStatus(status);
-    m_core.settings().interface().setDownloadStatusFilter(status);
+  connect(m_status, &QButtonGroup::idClicked, this, [this, statusProxy](int id) {
+    statusProxy->setStatus(id);
+    m_core.settings().interface().setDownloadStatusFilter(id);
   });
 
   m_summaryTimer = new QTimer(this);
@@ -233,29 +272,66 @@ void DownloadsTab::updateSummary()
   const DownloadManager& dm = *m_core.downloadManager();
   const int total           = dm.numTotalDownloads();
 
-  qint64 size      = 0;
-  int notInstalled = 0;
-  int unfinished   = 0;
+  int counts[StatusOld + 1] = {};
+  qint64 size               = 0;
+
+  // newest file id of each (game, mod, file name)
+  QHash<QString, int> newest;
+  std::vector<std::pair<int, QString>> keys(total);
   for (int i = 0; i < total; ++i) {
     const auto state = dm.getState(i);
+    ++counts[StatusAll];
     if (state == DownloadManager::STATE_READY) {
-      ++notInstalled;
+      ++counts[StatusNotInstalled];
+    } else if (state == DownloadManager::STATE_INSTALLED) {
+      ++counts[StatusInstalled];
+    } else if (state == DownloadManager::STATE_UNINSTALLED) {
+      ++counts[StatusUninstalled];
     } else if (state < DownloadManager::STATE_READY) {
-      ++unfinished;
+      ++counts[StatusUnfinished];
     }
     size += std::max<qint64>(0, dm.getFileSize(i));
+
+    const auto* info = dm.getFileInfo(i);
+    if (state < DownloadManager::STATE_READY || info == nullptr || info->modID <= 0 ||
+        info->fileID <= 0 || info->name.trimmed().isEmpty()) {
+      continue;
+    }
+    const QString key = QString("%1|%2|%3")
+                            .arg(info->gameName.toLower())
+                            .arg(info->modID)
+                            .arg(info->name.trimmed().toLower());
+    keys[i]           = {info->fileID, key};
+    auto it           = newest.find(key);
+    if (it == newest.end()) {
+      newest.insert(key, info->fileID);
+    } else if (*it < info->fileID) {
+      *it = info->fileID;
+    }
   }
 
-  QString text = tr("%n download(s), %1", "", total)
-                     .arg(QLocale::system().formattedDataSize(
-                         size, 1, QLocale::DataSizeTraditionalFormat));
-  if (notInstalled > 0) {
-    text += ", " + tr("%n not installed", "", notInstalled);
+  QSet<int> old;
+  for (int i = 0; i < total; ++i) {
+    const auto& [fileID, key] = keys[i];
+    if (!key.isEmpty() && fileID < newest.value(key)) {
+      old.insert(i);
+    }
   }
-  if (unfinished > 0) {
-    text += ", " + tr("%n unfinished", "", unfinished);
+  counts[StatusOld] = static_cast<int>(old.size());
+  static_cast<DownloadStatusProxy*>(m_statusProxy)->setOld(std::move(old));
+
+  const QString labels[] = {tr("All"),         tr("To install"), tr("Installed"),
+                            tr("Uninstalled"), tr("In progress"), tr("Old versions")};
+  for (int s = StatusAll; s <= StatusOld; ++s) {
+    if (auto* b = m_status->button(s)) {
+      b->setText(QString("%1  %2").arg(labels[s]).arg(counts[s]));
+      // empty chips other than the current one and All are left out
+      b->setVisible(s == StatusAll || counts[s] > 0 || b->isChecked());
+    }
   }
-  m_summary->setText(text);
+
+  m_summary->setText(
+      QLocale::system().formattedDataSize(size, 1, QLocale::DataSizeTraditionalFormat));
 }
 
 void DownloadsTab::installDownloads(const QStringList& fileNames)

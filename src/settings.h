@@ -726,6 +726,22 @@ public:
   int downloadStatusFilter() const;
   void setDownloadStatusFilter(int f);
 
+  // scope shown in the script extender logs tab (SkseLogsTab::Scope), and when the game
+  // was last started from MO2 (ms since the epoch, 0 when never): logs older than that
+  // were not written by the last game session
+  //
+  // top folders of a mod that hold game data although the game plugin does not list them
+  // (po3's frameworks read their configs from their own folders since December 2026);
+  // used for the Skyrim games only
+  //
+  QStringList extraDataFolders() const;
+  static QStringList defaultExtraDataFolders();
+
+  int skseLogsScope() const;
+  void setSkseLogsScope(int scope);
+  qint64 lastGameLaunch() const;
+  void setLastGameLaunch(qint64 msecs);
+
   // files that do nothing in the game (readmes, licenses, docs, pointlessfiles.h):
   // left out when installing, and not counted as conflicts
   //
