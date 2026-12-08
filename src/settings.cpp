@@ -2465,6 +2465,16 @@ void InterfaceSettings::setLastGameLaunch(qint64 msecs)
   set(m_Settings, "Settings", "last_game_launch", msecs);
 }
 
+bool InterfaceSettings::gameSessionReport() const
+{
+  return get<bool>(m_Settings, "Settings", "game_session_report", true);
+}
+
+void InterfaceSettings::setGameSessionReport(bool b)
+{
+  set(m_Settings, "Settings", "game_session_report", b);
+}
+
 bool InterfaceSettings::skipPointlessFiles() const
 {
   return get<bool>(m_Settings, "Settings", "skip_pointless_files", true);

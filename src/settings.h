@@ -742,6 +742,11 @@ public:
   qint64 lastGameLaunch() const;
   void setLastGameLaunch(qint64 msecs);
 
+  // whether the SKSE logs tab shows a report of the logs once the game has exited
+  //
+  bool gameSessionReport() const;
+  void setGameSessionReport(bool b);
+
   // files that do nothing in the game (readmes, licenses, docs, pointlessfiles.h):
   // left out when installing, and not counted as conflicts
   //

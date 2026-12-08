@@ -8,6 +8,12 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QMessageBox>
+#include <QTabWidget>
+#include <QTextBrowser>
 #include <QClipboard>
 #include <QDirIterator>
 #include <QFile>
@@ -22,6 +28,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
@@ -663,46 +670,33 @@ public:
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
 
-    // title, then the tools
-    auto* headWidget = new QWidget;
-    headWidget->setObjectName("skseLogTools");
-    headWidget->setStyleSheet(
-        "#skseLogTools QToolButton { padding: 2px 6px; border: 1px solid transparent;"
-        " border-radius: 4px; }"
-        "#skseLogTools QToolButton:hover { border-color: palette(mid); }"
-        "#skseLogTools QToolButton:checked { background: palette(highlight);"
-        " color: palette(highlighted-text); }");
-    auto* head = new QHBoxLayout(headWidget);
-    head->setContentsMargins(0, 0, 0, 0);
-    m_title    = new QLabel;
+    // title, then the tools: plain buttons, drawn by the theme like the rest of MO2
+    m_title = new QLabel;
     m_title->setTextFormat(Qt::RichText);
     m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    head->addWidget(m_title, 1);
+    layout->addWidget(m_title);
 
-    auto tool = [&](const QString& text, const QString& tip, bool checkable) {
-      auto* b = new QToolButton;
-      b->setText(text);
+    auto* head = new QHBoxLayout;
+    auto button = [&](const QString& text, const QString& tip, bool checkable) {
+      auto* b = new QPushButton(text);
       b->setToolTip(tip);
       b->setCheckable(checkable);
-      b->setAutoRaise(true);
       head->addWidget(b);
       return b;
     };
-    m_prev = tool(tr("Previous"), tr("Previous problem line (Shift+F8)"), false);
+    m_prev = button(tr("Previous"), tr("Previous problem line (Shift+F8)"), false);
     m_prev->setIcon(style()->standardIcon(QStyle::SP_ArrowUp));
-    m_next = tool(tr("Next"), tr("Next problem line (F8)"), false);
+    m_next = button(tr("Next"), tr("Next problem line (F8)"), false);
     m_next->setIcon(style()->standardIcon(QStyle::SP_ArrowDown));
-    for (auto* b : {m_prev, m_next}) {
-      b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    }
-    m_problemsOnly = tool(tr("Problems"), tr("Show only the error and warning lines"), true);
-    m_wrap         = tool(tr("Wrap"), tr("Wrap long lines"), true);
-    m_follow       = tool(tr("Follow"),
-                          tr("Read the log again while it is being written and stay at its end"),
-                          true);
+    m_problemsOnly = button(tr("Problems Only"), tr("Show only the error and warning lines"), true);
+    m_wrap         = button(tr("Wrap"), tr("Wrap long lines"), true);
+    m_follow       = button(tr("Follow"),
+                            tr("Read the log again while it is being written and stay at its end"),
+                            true);
     m_follow->setChecked(true);
-    auto* open = tool(tr("Open"), tr("Open the log in the default editor"), false);
-    layout->addWidget(headWidget);
+    head->addStretch(1);
+    auto* open = button(tr("Open in Editor"), tr("Open the log in the default editor"), false);
+    layout->addLayout(head);
 
     m_text = new QPlainTextEdit;
     m_text->setReadOnly(true);
@@ -735,22 +729,22 @@ public:
     m_poll = new QTimer(this);
     m_poll->setInterval(1500);
 
-    connect(m_prev, &QToolButton::clicked, this, [this] {
+    connect(m_prev, &QPushButton::clicked, this, [this] {
       step(true);
     });
-    connect(m_next, &QToolButton::clicked, this, [this] {
+    connect(m_next, &QPushButton::clicked, this, [this] {
       step(false);
     });
-    connect(m_problemsOnly, &QToolButton::toggled, this, [this] {
+    connect(m_problemsOnly, &QPushButton::toggled, this, [this] {
       load(m_path, true);
     });
-    connect(m_wrap, &QToolButton::toggled, this, [this](bool on) {
+    connect(m_wrap, &QPushButton::toggled, this, [this](bool on) {
       m_text->setLineWrapMode(on ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
     });
-    connect(m_follow, &QToolButton::toggled, this, [this] {
+    connect(m_follow, &QPushButton::toggled, this, [this] {
       updatePolling();
     });
-    connect(open, &QToolButton::clicked, this, [this] {
+    connect(open, &QPushButton::clicked, this, [this] {
       if (!m_path.isEmpty()) {
         shell::Open(m_path);
       }
@@ -923,11 +917,11 @@ protected:
 
 private:
   QLabel* m_title;
-  QToolButton* m_prev;
-  QToolButton* m_next;
-  QToolButton* m_problemsOnly;
-  QToolButton* m_wrap;
-  QToolButton* m_follow;
+  QPushButton* m_prev;
+  QPushButton* m_next;
+  QPushButton* m_problemsOnly;
+  QPushButton* m_wrap;
+  QPushButton* m_follow;
   QPlainTextEdit* m_text;
   MarkScrollBar* m_bar;
   LogHighlighter* m_highlighter;
@@ -1046,41 +1040,27 @@ SkseLogsTab::SkseLogsTab(OrganizerCore& core, const QString& extender, QWidget* 
   layout->setContentsMargins(4, 4, 4, 4);
   layout->setSpacing(4);
 
-  // scopes, as chips with their counts, and the tools
-  auto* top    = new QHBoxLayout;
-  auto* chips  = new QWidget;
-  chips->setObjectName("skseLogsScopes");
-  chips->setStyleSheet(
-      "#skseLogsScopes QToolButton { border: 1px solid palette(mid); border-radius: 10px;"
-      " padding: 2px 10px; background: transparent; }"
-      "#skseLogsScopes QToolButton:hover { border-color: palette(highlight); }"
-      "#skseLogsScopes QToolButton:checked { background: palette(highlight);"
-      " color: palette(highlighted-text); border-color: palette(highlight); }");
-  auto* chipsLayout = new QHBoxLayout(chips);
-  chipsLayout->setContentsMargins(0, 0, 0, 0);
-  chipsLayout->setSpacing(4);
-  m_scopes = new QButtonGroup(this);
+  // scopes, as buttons with their counts, and the tools
+  auto* top = new QHBoxLayout;
+  m_scopes  = new QButtonGroup(this);
   m_scopes->setExclusive(true);
   const std::pair<int, QString> scopeTips[] = {
       {ScopeSession, tr("Logs written since the game was last started from Mod Organizer")},
       {ScopeProblems, tr("Logs with error lines")},
-      {ScopeCrashes, tr("Crash logs")},
+      {ScopeCrashes, tr("Crash and freeze logs")},
       {ScopeAll, tr("Every log of the folder")}};
   for (const auto& [id, tip] : scopeTips) {
-    auto* b = new QToolButton;
+    auto* b = new QPushButton;
     b->setCheckable(true);
     b->setToolTip(tip);
-    b->setCursor(Qt::PointingHandCursor);
     m_scopes->addButton(b, id);
-    chipsLayout->addWidget(b);
+    top->addWidget(b);
   }
-  top->addWidget(chips);
   top->addStretch(1);
+  layout->addLayout(top);
 
-  auto* sortButton = new QToolButton;
-  sortButton->setAutoRaise(true);
-  sortButton->setPopupMode(QToolButton::InstantPopup);
-  sortButton->setText(tr("Sort"));
+  auto* tools = new QHBoxLayout;
+  auto* sortButton = new QPushButton(tr("Sort"));
   sortButton->setToolTip(tr("Order of the logs"));
   auto* sortMenu  = new QMenu(sortButton);
   auto* sortGroup = new QActionGroup(sortMenu);
@@ -1095,19 +1075,23 @@ SkseLogsTab::SkseLogsTab(OrganizerCore& core, const QString& extender, QWidget* 
     sortGroup->addAction(a);
   }
   sortButton->setMenu(sortMenu);
-  top->addWidget(sortButton);
 
-  auto* refreshButton = new QToolButton;
-  refreshButton->setAutoRaise(true);
-  refreshButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+  auto* refreshButton = new QPushButton(tr("Refresh"));
+  refreshButton->setIcon(QIcon(":/MO/gui/resources/view-refresh.png"));
   refreshButton->setToolTip(tr("Read the folder again"));
-  top->addWidget(refreshButton);
 
-  m_folderButton = new QToolButton;
-  m_folderButton->setAutoRaise(true);
-  m_folderButton->setIcon(style()->standardIcon(QStyle::SP_DirOpenIcon));
-  top->addWidget(m_folderButton);
-  layout->addLayout(top);
+  m_cleanButton = new QPushButton(tr("Clean Up..."));
+  m_cleanButton->setToolTip(
+      tr("Delete the logs of plugins that are no longer installed (to the Recycle Bin)"));
+
+  m_folderButton = new QPushButton(tr("Open Folder"));
+
+  tools->addWidget(refreshButton);
+  tools->addWidget(sortButton);
+  tools->addWidget(m_cleanButton);
+  tools->addStretch(1);
+  tools->addWidget(m_folderButton);
+  layout->addLayout(tools);
 
   m_search = new QLineEdit;
   m_search->setPlaceholderText(tr("Search logs, mods and crashes"));
@@ -1154,10 +1138,13 @@ SkseLogsTab::SkseLogsTab(OrganizerCore& core, const QString& extender, QWidget* 
   connect(m_search, &QLineEdit::textChanged, this, [this](const QString& text) {
     m_filter->setText(text);
   });
-  connect(refreshButton, &QToolButton::clicked, this, [this] {
+  connect(refreshButton, &QPushButton::clicked, this, [this] {
     refresh();
   });
-  connect(m_folderButton, &QToolButton::clicked, this, [this] {
+  connect(m_cleanButton, &QPushButton::clicked, this, [this] {
+    cleanUp();
+  });
+  connect(m_folderButton, &QPushButton::clicked, this, [this] {
     const QStringList dirs = folders();
     if (!dirs.isEmpty() && QFileInfo(dirs.first()).isDir()) {
       shell::Explore(dirs.first());
@@ -1184,18 +1171,214 @@ SkseLogsTab::SkseLogsTab(OrganizerCore& core, const QString& extender, QWidget* 
   // when the game starts from MO2: logs older than that are from earlier sessions
   m_launchHook = m_core.onAboutToRun([this](const QString& binary, const QDir&,
                                             const QString&) {
-    const QString name = QFileInfo(binary).fileName();
-    auto extender      = m_core.gameFeatures().gameFeature<ScriptExtender>();
-    const bool game =
-        (m_core.managedGame() &&
-         name.compare(m_core.managedGame()->binaryName(), Qt::CaseInsensitive) == 0) ||
-        (extender && name.compare(extender->loaderName(), Qt::CaseInsensitive) == 0);
-    if (game) {
+    if (isGameBinary(binary)) {
       m_core.settings().interface().setLastGameLaunch(
           QDateTime::currentDateTime().toMSecsSinceEpoch());
     }
     return true;
   });
+
+  // when the game exits: the logs are read again and reported on, once the crash
+  // logger had a few seconds to finish writing
+  m_finishHook = m_core.onFinishedRun([this](const QString& binary, unsigned int) {
+    if (!isGameBinary(binary) || !m_core.settings().interface().gameSessionReport()) {
+      return;
+    }
+    QTimer::singleShot(4000, this, [this] {
+      m_reportPending = true;
+      refresh();
+    });
+  });
+}
+
+bool SkseLogsTab::isGameBinary(const QString& binary) const
+{
+  const QString name = QFileInfo(binary).fileName();
+  auto extender      = m_core.gameFeatures().gameFeature<ScriptExtender>();
+  return (m_core.managedGame() &&
+          name.compare(m_core.managedGame()->binaryName(), Qt::CaseInsensitive) == 0) ||
+         (extender && name.compare(extender->loaderName(), Qt::CaseInsensitive) == 0);
+}
+
+void SkseLogsTab::cleanUp()
+{
+  // the extender's own logs (skse64.log, skse64_loader.log) have no plugin
+  const QString own = m_extender.toLower();
+  QStringList paths;
+  QStringList names;
+  for (const Entry& e : m_model->entries()) {
+    const QString file = QFileInfo(e.path).fileName();
+    if (e.crash || !e.mod.isEmpty() || !m_model->stale(e) ||
+        file.startsWith(own, Qt::CaseInsensitive)) {
+      continue;
+    }
+    paths.append(e.path);
+    names.append(e.shown);
+  }
+
+  if (paths.isEmpty()) {
+    QMessageBox::information(
+        this, tr("Clean Up"),
+        tr("Every log was written by an installed plugin, or by the last game session."));
+    return;
+  }
+
+  QMessageBox box(
+      QMessageBox::Question, tr("Clean Up"),
+      tr("%n log(s) come from plugins that are no longer installed and were not written "
+         "since the game was last started.\n\nMove them to the Recycle Bin?",
+         "", static_cast<int>(paths.size())),
+      QMessageBox::Yes | QMessageBox::No, this);
+  box.setDetailedText(names.join('\n'));
+  if (box.exec() != QMessageBox::Yes) {
+    return;
+  }
+
+  if (!shellDelete(paths, true, this)) {
+    log::warn("could not move {} old logs to the recycle bin: {}", paths.size(),
+              formatSystemMessage(GetLastError()));
+  } else {
+    log::info("moved {} logs of plugins no longer installed to the recycle bin",
+              paths.size());
+  }
+  refresh();
+}
+
+void SkseLogsTab::showInTab(int scope)
+{
+  for (QWidget* w = parentWidget(); w != nullptr; w = w->parentWidget()) {
+    if (auto* tabs = qobject_cast<QTabWidget*>(w)) {
+      tabs->setCurrentWidget(this);
+      break;
+    }
+  }
+  if (auto* b = m_scopes->button(scope)) {
+    b->click();
+  }
+  window()->activateWindow();
+}
+
+void SkseLogsTab::showSessionReport()
+{
+  m_reportPending = false;
+  const QDateTime since = m_model->session();
+  if (!since.isValid()) {
+    return;
+  }
+
+  std::vector<const Entry*> crashes, freezes, errors, silent;
+  int written = 0;
+  for (const Entry& e : m_model->entries()) {
+    const bool fresh = e.time >= since;
+    written += fresh ? 1 : 0;
+    if (e.crash) {
+      if (fresh) {
+        const bool freeze =
+            QFileInfo(e.path).fileName().startsWith("freezedump", Qt::CaseInsensitive);
+        (freeze ? freezes : crashes).push_back(&e);
+      }
+    } else if (fresh && e.errors > 0) {
+      errors.push_back(&e);
+    } else if (!fresh && !e.mod.isEmpty()) {
+      silent.push_back(&e);
+    }
+  }
+  std::sort(errors.begin(), errors.end(), [](const Entry* a, const Entry* b) {
+    return a->errors > b->errors;
+  });
+
+  log::info("game session report: {} logs written, {} crash logs, {} freeze dumps, {} "
+            "logs with errors, {} installed plugins did not write their log",
+            written, crashes.size(), freezes.size(), errors.size(), silent.size());
+
+  // nothing out of the ordinary: no window
+  if (crashes.empty() && freezes.empty() && silent.empty()) {
+    return;
+  }
+
+  const QPalette pal = palette();
+  auto section = [](const QString& title, const QColor& color) {
+    return QString("<h3 style='color:%1'>%2</h3>").arg(color.name(), title.toHtmlEscaped());
+  };
+  auto item = [](const QString& main, const QString& detail) {
+    return QString("<li><b>%1</b>%2</li>")
+        .arg(main.toHtmlEscaped(),
+             detail.isEmpty() ? QString() : QString(" &nbsp;%1").arg(detail.toHtmlEscaped()));
+  };
+  const int shownMax = 15;
+
+  QString html = tr("<p>The game started at %1 and wrote %n log(s).</p>", "", written)
+                     .arg(QLocale::system().toString(since.time(), QLocale::ShortFormat));
+
+  if (!crashes.empty() || !freezes.empty()) {
+    html += section(tr("Crashes and freezes"), crashColor(pal)) + "<ul>";
+    for (const auto* list : {&crashes, &freezes}) {
+      for (const Entry* e : *list) {
+        QString detail = e->summary;
+        if (!e->mod.isEmpty()) {
+          detail += (detail.isEmpty() ? QString() : QString(", ")) + e->mod;
+        }
+        html += item(e->shown, detail);
+      }
+    }
+    html += "</ul>";
+  }
+
+  if (!silent.empty()) {
+    html += section(tr("Plugins that did not write their log this time"), warningColor(pal));
+    html += tr("<p>Their DLL is installed and they logged in an earlier session: they may "
+               "not have loaded (wrong game version, missing requirement).</p>");
+    html += "<ul>";
+    for (size_t i = 0; i < silent.size() && i < shownMax; ++i) {
+      html += item(silent[i]->mod, silent[i]->shown + ", " + timeText(silent[i]->time));
+    }
+    if (silent.size() > shownMax) {
+      html += "<li>" + tr("and %n more", "", static_cast<int>(silent.size() - shownMax)) +
+              "</li>";
+    }
+    html += "</ul>";
+  }
+
+  if (!errors.empty()) {
+    html += section(tr("Logs with errors"), errorColor(pal)) + "<ul>";
+    for (size_t i = 0; i < errors.size() && i < 10; ++i) {
+      html += item(errors[i]->shown,
+                   tr("%n error line(s)", "", errors[i]->errors) +
+                       (errors[i]->mod.isEmpty() ? QString() : ", " + errors[i]->mod));
+    }
+    if (errors.size() > 10) {
+      html +=
+          "<li>" + tr("and %n more", "", static_cast<int>(errors.size() - 10)) + "</li>";
+    }
+    html += "</ul>";
+  }
+
+  auto* dialog = new QDialog(window());
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(tr("Game Session Report"));
+  dialog->resize(560, 480);
+  auto* layout  = new QVBoxLayout(dialog);
+  auto* browser = new QTextBrowser;
+  browser->setHtml(html);
+  layout->addWidget(browser, 1);
+  auto* again = new QCheckBox(tr("Show this report when the game exits"));
+  again->setChecked(true);
+  layout->addWidget(again);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+  auto* open    = buttons->addButton(tr("Open %1 Logs").arg(m_extender),
+                                     QDialogButtonBox::ActionRole);
+  layout->addWidget(buttons);
+
+  connect(again, &QCheckBox::toggled, this, [this](bool on) {
+    m_core.settings().interface().setGameSessionReport(on);
+  });
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+  const int scope = crashes.empty() && freezes.empty() ? ScopeAll : ScopeCrashes;
+  connect(open, &QPushButton::clicked, this, [this, dialog, scope] {
+    showInTab(scope);
+    dialog->close();
+  });
+  dialog->show();
 }
 
 SkseLogsTab::~SkseLogsTab()
@@ -1340,6 +1523,11 @@ void SkseLogsTab::refresh()
   }
   showCurrent();
   countFiles();
+
+  // everything was counted already
+  if (m_reportPending && !m_counting.isRunning()) {
+    showSessionReport();
+  }
 }
 
 void SkseLogsTab::countFiles()
@@ -1406,6 +1594,8 @@ void SkseLogsTab::onCounted()
   if (m_countAgain) {
     m_countAgain = false;
     countFiles();
+  } else if (m_reportPending) {
+    showSessionReport();
   }
 }
 

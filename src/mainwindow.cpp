@@ -20,6 +20,8 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "mainwindow.h"
 #include "maintabs.h"
 #include "skselogstab.h"
+#include "overwritetab.h"
+#include "updatestab.h"
 #if __has_include("buildinfo.h")
 #include "buildinfo.h"
 #endif
@@ -354,6 +356,18 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
   }
 
   // order and visibility of the tabs chosen in the settings, plugin tabs included
+  // mods behind their Nexus version, and the files of Overwrite sorted by origin
+  m_UpdatesTab = new UpdatesTab(m_OrganizerCore, ui->tabWidget);
+  ui->tabWidget->addTab(m_UpdatesTab, tr("Updates"));
+  connect(m_UpdatesTab, &UpdatesTab::showInModList, this, [this](const QString& name) {
+    ui->modList->selectMod(name);
+  });
+  m_OverwriteTab = new OverwriteTab(m_OrganizerCore, ui->tabWidget);
+  ui->tabWidget->addTab(m_OverwriteTab, tr("Overwrite"));
+  connect(m_OverwriteTab, &OverwriteTab::showInModList, this, [this](const QString& name) {
+    ui->modList->selectMod(name);
+  });
+
   m_MainTabs = new MainTabs(ui->tabWidget, settings);
   m_MainTabs->apply();
 
@@ -2287,6 +2301,10 @@ void MainWindow::on_tabWidget_currentChanged(int index)
     m_SavesTab->refreshSaveList();
   } else if (m_SkseLogsTab != nullptr && currentWidget == m_SkseLogsTab) {
     m_SkseLogsTab->activated();
+  } else if (currentWidget == m_UpdatesTab) {
+    m_UpdatesTab->activated();
+  } else if (currentWidget == m_OverwriteTab) {
+    m_OverwriteTab->activated();
   }
 }
 

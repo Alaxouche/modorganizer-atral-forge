@@ -25,7 +25,7 @@ class QButtonGroup;
 class QLabel;
 class QLineEdit;
 class QListView;
-class QToolButton;
+class QPushButton;
 class QTimer;
 
 namespace skselogs
@@ -76,13 +76,18 @@ private:
   OrganizerCore& m_core;
   QString m_extender;
   boost::signals2::scoped_connection m_launchHook;
+  boost::signals2::scoped_connection m_finishHook;
+
+  // the game exited: a report is shown once the logs are counted
+  bool m_reportPending = false;
 
   skselogs::LogModel* m_model;
   skselogs::LogFilter* m_filter;
   QListView* m_list;
   QButtonGroup* m_scopes;
   QLineEdit* m_search;
-  QToolButton* m_folderButton;
+  QPushButton* m_folderButton;
+  QPushButton* m_cleanButton;
   skselogs::LogViewer* m_viewer;
 
   // counts of the files already read, by path
@@ -100,6 +105,16 @@ private:
   void listMenu(const QPoint& pos);
   QString currentPath() const;
   QString modOf(const QString& logName) const;
+  bool isGameBinary(const QString& binary) const;
+
+  // moves the logs of plugins no longer installed, not written by the last game
+  // session, to the Recycle Bin, once confirmed
+  void cleanUp();
+
+  // what the logs say about the game session that just ended: crashes, freezes,
+  // plugins whose log was not written this time, logs with errors
+  void showSessionReport();
+  void showInTab(int scope);
 };
 
 #endif  // MODORGANIZER_SKSELOGSTAB_INCLUDED

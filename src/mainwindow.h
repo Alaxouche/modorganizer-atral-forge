@@ -42,6 +42,8 @@ class DataTab;
 class DownloadsTab;
 class SavesTab;
 class SkseLogsTab;
+class UpdatesTab;
+class OverwriteTab;
 class MainTabs;
 class BrowserDialog;
 
@@ -278,6 +280,10 @@ private:
 
   // script extender logs (skselogstab.h), null for a game without one
   SkseLogsTab* m_SkseLogsTab = nullptr;
+
+  // mods with a newer version on Nexus (updatestab.h), Overwrite sorted (overwritetab.h)
+  UpdatesTab* m_UpdatesTab     = nullptr;
+  OverwriteTab* m_OverwriteTab = nullptr;
 
   // order and visibility of the tabs (maintabs.h)
   MainTabs* m_MainTabs = nullptr;

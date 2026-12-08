@@ -10,7 +10,7 @@
 #include <QButtonGroup>
 #include <QHBoxLayout>
 #include <QSet>
-#include <QToolButton>
+#include <QPushButton>
 #include <QLabel>
 #include <QLocale>
 #include <QSortFilterProxyModel>
@@ -121,19 +121,11 @@ DownloadsTab::DownloadsTab(OrganizerCore& core, Ui::MainWindow* mwui)
                                           statusProxy->mapToSource(right));
   });
 
-  // status chips with their counts, beside the refresh button, and the size of the
-  // downloads listed on the right
+  // status buttons with their counts, beside the refresh button, and the size of the
+  // downloads listed on the right; plain buttons, drawn by the theme
   auto* chips = new QWidget;
-  chips->setObjectName("downloadStatusChips");
-  chips->setStyleSheet(
-      "#downloadStatusChips QToolButton { border: 1px solid palette(mid);"
-      " border-radius: 10px; padding: 2px 9px; background: transparent; }"
-      "#downloadStatusChips QToolButton:hover { border-color: palette(highlight); }"
-      "#downloadStatusChips QToolButton:checked { background: palette(highlight);"
-      " color: palette(highlighted-text); border-color: palette(highlight); }");
   auto* chipsLayout = new QHBoxLayout(chips);
   chipsLayout->setContentsMargins(0, 0, 0, 0);
-  chipsLayout->setSpacing(4);
   m_status = new QButtonGroup(this);
   m_status->setExclusive(true);
   const std::pair<int, QString> tips[] = {
@@ -145,10 +137,9 @@ DownloadsTab::DownloadsTab(OrganizerCore& core, Ui::MainWindow* mwui)
       {StatusOld, tr("Older files of a mod whose newer file is also downloaded (same Nexus "
                      "mod and file name, lower file id): usually safe to hide or delete")}};
   for (const auto& [id, tip] : tips) {
-    auto* b = new QToolButton;
+    auto* b = new QPushButton;
     b->setCheckable(true);
     b->setToolTip(tip);
-    b->setCursor(Qt::PointingHandCursor);
     m_status->addButton(b, id);
     chipsLayout->addWidget(b);
   }
