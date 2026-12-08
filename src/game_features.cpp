@@ -13,6 +13,7 @@
 #include "localsavegames.h"
 #include "organizercore.h"
 #include "plugincontainer.h"
+#include "settings.h"
 #include "savegameinfo.h"
 #include "scriptextender.h"
 #include "unmanagedmods.h"
@@ -30,6 +31,7 @@ class GameFeatures::CombinedModDataChecker : public ModDataChecker
 {
   std::vector<std::shared_ptr<ModDataChecker>> m_modDataCheckers;
   mutable std::shared_ptr<ModDataChecker> m_fixer = nullptr;
+  QStringList m_extraFolders;
 
 public:
   void setCheckers(std::vector<std::shared_ptr<ModDataChecker>> checkers)
@@ -38,12 +40,23 @@ public:
     m_fixer           = nullptr;
   }
 
+  // top folders that make a mod valid whatever the game's checkers say
+  void setExtraFolders(QStringList folders) { m_extraFolders = std::move(folders); }
+
   bool isValid() const { return !m_modDataCheckers.empty(); }
 
   CheckReturn
   dataLooksValid(std::shared_ptr<const MOBase::IFileTree> fileTree) const override
   {
     m_fixer = nullptr;
+
+    if (fileTree && !m_extraFolders.isEmpty()) {
+      for (const auto& entry : *fileTree) {
+        if (entry->isDir() && m_extraFolders.contains(entry->name(), Qt::CaseInsensitive)) {
+          return CheckReturn::VALID;
+        }
+      }
+    }
 
     // go through the available mod-data checker, if any returns valid, we also
     // return valid, otherwise, return the first one that is fixable
@@ -218,6 +231,16 @@ void GameFeatures::updateCurrentFeatures(std::type_index const& index)
                      return std::dynamic_pointer_cast<ModDataChecker>(checker);
                    });
     modDataChecker().setCheckers(std::move(checkers));
+
+    // folders the Skyrim game plugins do not know yet (po3's frameworks configs)
+    const QString game = m_pluginContainer.managedGame()
+                             ? m_pluginContainer.managedGame()->gameName()
+                             : QString();
+    modDataChecker().setExtraFolders(
+        game.contains("Skyrim", Qt::CaseInsensitive) ||
+                game.contains("Enderal", Qt::CaseInsensitive)
+            ? Settings::instance().interface().extraDataFolders()
+            : QStringList());
     emit modDataCheckerUpdated(gameFeature<ModDataChecker>().get());
   }
 
