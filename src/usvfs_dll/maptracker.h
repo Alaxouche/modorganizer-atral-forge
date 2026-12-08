@@ -89,6 +89,69 @@ private:
 extern MapTracker k32DeleteTracker;
 extern MapTracker k32FakeDirTracker;
 
+// Folders a file is being created in, by threads of this process. A fake folder (made
+// for a file created in a folder of the tree missing on disk) is removed when its last
+// file goes; a thread that has just made sure the folder exists, and not yet created
+// its file, would then fail with "path not found". Community Shaders writes its
+// UnifiedWaterCache .tmp files from several threads at once.
+class FakeDirUsers
+{
+public:
+  // held from before the folder is made until the file is created
+  static std::shared_ptr<void> use(const std::wstring& dir)
+  {
+    if (dir.empty()) {
+      return {};
+    }
+    {
+      std::scoped_lock lock(mutex());
+      ++users()[dir];
+    }
+    return std::shared_ptr<void>(nullptr, [dir](void*) {
+      std::scoped_lock lock(mutex());
+      auto& map = users();
+      auto it   = map.find(dir);
+      if (it != map.end() && --it->second <= 0) {
+        map.erase(it);
+      }
+    });
+  }
+
+  // removes the folder if no thread is creating a file in it or below it; ERROR_BUSY
+  // when one is
+  static bool removeIfUnused(const std::wstring& dir, DWORD& error)
+  {
+    std::scoped_lock lock(mutex());
+    for (const auto& [path, count] : users()) {
+      if (path.size() >= dir.size() && _wcsnicmp(path.c_str(), dir.c_str(), dir.size()) == 0 &&
+          (path.size() == dir.size() || path[dir.size()] == L'\\' ||
+           path[dir.size()] == L'/')) {
+        error = ERROR_BUSY;
+        return false;
+      }
+    }
+    if (RemoveDirectoryW(dir.c_str())) {
+      error = ERROR_SUCCESS;
+      return true;
+    }
+    error = GetLastError();
+    return false;
+  }
+
+private:
+  static std::mutex& mutex()
+  {
+    static std::mutex m;
+    return m;
+  }
+
+  static std::unordered_map<std::wstring, int>& users()
+  {
+    static std::unordered_map<std::wstring, int> map;
+    return map;
+  }
+};
+
 class RerouteW
 {
   std::wstring m_Buffer{};
@@ -97,6 +160,9 @@ class RerouteW
   LPCWSTR m_FileName{nullptr};
   bool m_PathCreated{false};
   bool m_NewReroute{false};
+
+  // the folder of a file being created, kept until the reroute ends (FakeDirUsers)
+  std::shared_ptr<void> m_DirUse;
 
   RedirectionTree::NodePtrT m_FileNode;
 
@@ -107,7 +173,7 @@ public:
       : m_Buffer(std::move(reference.m_Buffer)),
         m_RealPath(std::move(reference.m_RealPath)), m_Rerouted(reference.m_Rerouted),
         m_PathCreated(reference.m_PathCreated), m_NewReroute(reference.m_NewReroute),
-        m_FileNode(std::move(reference.m_FileNode))
+        m_DirUse(std::move(reference.m_DirUse)), m_FileNode(std::move(reference.m_FileNode))
   {
     m_FileName           = reference.m_FileName != nullptr ? m_Buffer.c_str() : nullptr;
     reference.m_FileName = nullptr;
@@ -120,6 +186,7 @@ public:
     m_Rerouted    = reference.m_Rerouted;
     m_PathCreated = reference.m_PathCreated;
     m_NewReroute  = reference.m_NewReroute;
+    m_DirUse      = std::move(reference.m_DirUse);
     m_FileName    = reference.m_FileName != nullptr ? m_Buffer.c_str() : nullptr;
     m_FileNode    = std::move(reference.m_FileNode);
     return *this;
@@ -201,9 +268,13 @@ public:
       addToDelete = true;
 
     if (wasRerouted()) {
-      if (m_FileNode.get())
+      if (m_FileNode.get()) {
+        // callers pass a shared hold: the tree is changed by this thread alone, or two
+        // threads renaming files of one folder corrupted its node index (crash in
+        // rebalance_for_extract, 8 threads writing .tmp files then renaming them)
+        auto write = HookContext::writeAccess("RerouteW::removeMapping");
         m_FileNode->removeFromTree();
-      else
+      } else
         spdlog::get("usvfs")->warn("Node not removed: {}",
                                    shared::string_cast<std::string>(m_FileName));
 
@@ -215,12 +286,18 @@ public:
           parent = fs::path(parent).parent_path().wstring();
           if (k32FakeDirTracker.contains(parent)) {
             dontAddToDelete = true;
-            if (RemoveDirectoryW(parent.c_str())) {
+            DWORD error     = ERROR_SUCCESS;
+            if (FakeDirUsers::removeIfUnused(parent, error)) {
               k32FakeDirTracker.erase(parent);
               spdlog::get("usvfs")->info("removed empty fake directory: {}",
                                          shared::string_cast<std::string>(parent));
-            } else if (GetLastError() != ERROR_DIR_NOT_EMPTY) {
-              auto error = GetLastError();
+            } else if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+              // another thread removed it first
+              k32FakeDirTracker.erase(parent);
+            } else if (error == ERROR_BUSY || error == ERROR_ACCESS_DENIED) {
+              // a file is being created in it, or another thread is removing it
+              break;
+            } else if (error != ERROR_DIR_NOT_EMPTY) {
               spdlog::get("usvfs")->warn("removing fake directory failed: {}, error={}",
                                          shared::string_cast<std::string>(parent),
                                          error);
@@ -246,6 +323,16 @@ public:
 
     DWORD attr = GetFileAttributesW(path.c_str());
     DWORD err  = GetLastError();
+
+    // a folder another thread is removing answers "access denied" until it is gone
+    for (int retry = 0; attr == INVALID_FILE_ATTRIBUTES && err == ERROR_ACCESS_DENIED &&
+                        retry < 20;
+         ++retry) {
+      Sleep(1);
+      attr = GetFileAttributesW(path.c_str());
+      err  = GetLastError();
+    }
+
     if (attr != INVALID_FILE_ATTRIBUTES) {
       if (attr & FILE_ATTRIBUTE_DIRECTORY)
         return false;  // if directory already exists all is good
@@ -268,6 +355,13 @@ public:
       k32FakeDirTracker.insert(path.wstring(), std::wstring());
     else {
       err = GetLastError();
+      if (err == ERROR_ALREADY_EXISTS) {
+        // another thread made it meanwhile: there, and its own to remove
+        const DWORD now = GetFileAttributesW(path.c_str());
+        if (now != INVALID_FILE_ATTRIBUTES && (now & FILE_ATTRIBUTE_DIRECTORY)) {
+          return false;
+        }
+      }
       throw shared::windows_error(
           "createFakePath() CreateDirectoryW failed on: " + path.string(), err);
     }
@@ -532,8 +626,9 @@ public:
         if (createPath) {
           try {
             FunctionGroupLock lock(MutExHookGroup::ALL_GROUPS);
-            result.m_PathCreated = createFakePath(
-                fs::path(result.m_Buffer).parent_path(), securityAttributes);
+            const fs::path folder = fs::path(result.m_Buffer).parent_path();
+            result.m_DirUse       = FakeDirUsers::use(folder.wstring());
+            result.m_PathCreated  = createFakePath(folder, securityAttributes);
           } catch (const std::exception& e) {
             spdlog::get("hooks")->error(
                 "failed to create {}: {}",
