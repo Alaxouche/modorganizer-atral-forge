@@ -3,14 +3,16 @@
 A build of [usvfs](https://github.com/ModOrganizer2/usvfs), the virtual file system of
 Mod Organizer 2, made faster for very large mod lists and fixed for Wine and Proton. It
 starts from the official usvfs 0.5.7.2 (`master` at `57f1ea5`, by Sebastian Herbord and
-the ModOrganizer2 team) and only changes what the commits on the `forge` branch describe.
+the ModOrganizer2 team) and only changes what the commits of the `usvfs-atral-forge`
+branch of [modorganizer-atral-forge](https://github.com/Alaxouche/modorganizer-atral-forge)
+describe.
 
 usvfs is free software under the GNU General Public License, version 3 or later (see
-`LICENSE`); so is this build. The source of every binary distributed is this
-repository at the tag of its version.
+`LICENSE`); so is this build. The source of every binary distributed is that branch at
+the commit given in the release notes of its version.
 
 Version string: `0.5.7.2-atral-forge.N`. The DLL keeps the official API, so any MO2 2.5.x
-can load it; the MO2 Atral Forge executable also uses the one function it adds.
+can load it; the MO2 Atral Forge executable also uses the functions it adds.
 
 ## What changes
 
