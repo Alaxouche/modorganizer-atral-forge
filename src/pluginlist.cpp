@@ -2092,24 +2092,52 @@ void PluginList::changePluginPriority(std::vector<int> rows, int newPriority)
   ChangeBracket<PluginList> layoutChange(this);
   const std::vector<ESPInfo>& esp = m_ESPs;
 
-  // sort the moving plugins by ascending priorities
-  std::sort(rows.begin(), rows.end(), [&esp](const int& LHS, const int& RHS) {
-    return esp[LHS].priority < esp[RHS].priority;
-  });
-
-  // if at least on plugin is increasing in priority, the target index is
-  // that of the row BELOW the dropped location, otherwise it's the one above
-  for (std::vector<int>::const_iterator iter = rows.begin(); iter != rows.end();
-       ++iter) {
-    if (m_ESPs[*iter].priority < newPriority) {
-      --newPriority;
-      break;
+  // plugins above the drop location move down, the others move up; each group is
+  // moved starting with the plugin nearest to the drop location, so a plugin never
+  // has to pass one that is moving too (a master moved down with its child used to
+  // stop above the child) and the selection keeps its order
+  std::vector<int> movingDown, movingUp;
+  for (int row : rows) {
+    if (esp[row].priority < newPriority) {
+      movingDown.push_back(row);
+    } else {
+      movingUp.push_back(row);
     }
   }
 
-  for (std::vector<int>::const_iterator iter = rows.begin(); iter != rows.end();
-       ++iter) {
-    setPluginPriority(*iter, newPriority);
+  std::sort(movingDown.begin(), movingDown.end(), [&esp](int lhs, int rhs) {
+    return esp[lhs].priority > esp[rhs].priority;
+  });
+  std::sort(movingUp.begin(), movingUp.end(), [&esp](int lhs, int rhs) {
+    return esp[lhs].priority < esp[rhs].priority;
+  });
+
+  // the rules for masters can stop a plugin before the place it was sent to, say so
+  // instead of failing silently
+  const auto move = [&](int row, int target) {
+    int priority = target;
+    setPluginPriority(row, priority);
+    if (m_ESPs[row].priority != target) {
+      log::info("plugin '{}' was moved to priority {} instead of {}, a plugin can't "
+                "load before its masters and masters load before other plugins",
+                m_ESPs[row].name, m_ESPs[row].priority, target);
+    }
+  };
+
+  // moving down, the target is the row above the drop location, then the one above
+  // the plugin just moved
+  int target = newPriority - 1;
+  for (int row : movingDown) {
+    move(row, target);
+    target = std::min(target, m_ESPs[row].priority) - 1;
+  }
+
+  // moving up, the target is the drop location, then the row below the plugin just
+  // moved
+  target = newPriority;
+  for (int row : movingUp) {
+    move(row, target);
+    target = std::max(target, m_ESPs[row].priority + 1);
   }
 
   layoutChange.finish();
