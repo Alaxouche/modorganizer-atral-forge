@@ -2517,7 +2517,13 @@ void OrganizerCore::afterRun(const QFileInfo& binary, DWORD exitCode)
   cycleDiagnostics();
 
   // These callbacks should not fiddle with directory structure and ESPs.
-  m_FinishedRun(binary.absoluteFilePath(), exitCode);
+  // refreshDirectoryStructure() above is asynchronous, run them once it is done so
+  // they see the files the program created
+  onNextRefresh(
+      [this, path = binary.absoluteFilePath(), exitCode] {
+        m_FinishedRun(path, exitCode);
+      },
+      RefreshCallbackGroup::INTERNAL, RefreshCallbackMode::RUN_NOW_IF_POSSIBLE);
 }
 
 ProcessRunner::Results OrganizerCore::waitForAllUSVFSProcesses(UILocker::Reasons reason)
