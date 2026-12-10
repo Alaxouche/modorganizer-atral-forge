@@ -131,6 +131,54 @@ can load it; the MO2 Atral Forge executable also uses the functions it adds.
 
 ## Measured
 
+### Against the usvfs of MO2 2.5.2 (2026-12-10, forge.13)
+
+The usvfs that ships with the official Mod Organizer 2.5.2 is 0.5.6.1. Measured against
+it, on a copy of a 3,929-mod Skyrim list (414,652 files; 310,561 entries in Data), with
+the probe launched by MO2 through the VFS (five runs of each, in a rotated order,
+medians; the MO2 side of the same runs is in the README of the `atral-forge-2.5.2`
+branch):
+
+| | official 0.5.6.1 | forge.13 | no VFS (merged folder of hard links) |
+|---|---|---|---|
+| list all of Data, recursively | 27.1 s | 4.2 s | 1.4 s |
+| list the root of Data ×10 | 3,287 ms | 40 ms | 13 ms |
+| search `*_DISTR.ini` ×10 | 302 ms | 12 ms | 9 ms |
+| list SKSE\Plugins ×10 | 693 ms | 11 ms | 2 ms |
+| attributes of every file | 18.6 s | 11.9 s | 3.2 s |
+| as many missing files tested | 11.7 s | 2.3 s | 1.9 s |
+| open and close every file | 26.5 s | 18.6 s | 12.6 s |
+| attributes + open, 8 threads | 2.9 s | 0.8 s | 0.6 s |
+| MO2 2.5.2 Atral Forge: VFS build at a launch | 7.9 s | 3.7 s | |
+
+Without MO2 (`vfshost`), on the copy of the same list made in November (3,599 mappings):
+
+| | official 0.5.6.1 | forge.13 | no VFS |
+|---|---|---|---|
+| open and close one mapped file, 50,000 files, 3 rounds | 79-100 µs | 56-76 µs | 44-59 µs |
+
+What Open Animation Replacer does at game start, run without MO2 (`vfshost`) on the real
+files of the list (3,650 mappings; 60,533 entries in 4,386 folders, 26,219 `.hkx`, 996 MB read and hashed
+with the same result through each build), median of 3 runs:
+
+| | official 0.5.6.1 | forge.13 | no VFS |
+|---|---|---|---|
+| walk the animation folders | 6.6 s | 1.1 s | 0.6 s |
+| list the `.hkx` files | 4.5 s | 0.8 s | 0.6 s |
+| read and hash them | 7.7 s | 3.1 s | 2.6 s |
+| whole program | 25.5 s | 5.2 s | |
+
+The two builds give the same answers, with two exceptions where 0.5.6.1 is wrong:
+
+- A second listing of Data, made right after the first, missed 1,312 files of
+  OpenAnimationReplacer folders with 0.5.6.1. Both listings of forge.13 hold every file,
+  and its first listing is byte for byte the one of 0.5.6.1 (sizes, attributes, times).
+- `GetFinalPathNameByHandle` on a file opened through the VFS gives the path in the mod
+  folder with 0.5.6.1, and the virtual path (in Data) with forge.13, as with the official
+  0.5.7.2.
+
+### Earlier builds
+
 A copy of a 3,600-mod Skyrim list (310,000 files in Data) through the VFS, without MO2
 (`vfshost` and `vfsprobe`, alternated, medians):
 
