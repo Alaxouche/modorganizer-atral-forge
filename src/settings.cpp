@@ -1667,12 +1667,18 @@ QString PathSettings::makeDefaultPath(const QString dirName)
   return BaseDirVariable + "/" + dirName;
 }
 
-QString PathSettings::base() const
+QString PathSettings::base(bool resolve) const
 {
   const QString dataPath = QFileInfo(m_Settings.fileName()).dir().path();
 
-  return QDir::fromNativeSeparators(
+  const QString base = QDir::fromNativeSeparators(
       get<QString>(m_Settings, "Settings", "base_directory", dataPath));
+
+  if (resolve && QDir::isRelativePath(base)) {
+    return QDir::cleanPath(QDir(dataPath).absoluteFilePath(base));
+  }
+
+  return base;
 }
 
 QString PathSettings::downloads(bool resolve) const

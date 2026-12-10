@@ -6,7 +6,8 @@
 PathsSettingsTab::PathsSettingsTab(Settings& s, SettingsDialog& d)
     : SettingsTab(s, d), m_gameDir(settings().game().plugin()->gameDirectory())
 {
-  ui->baseDirEdit->setText(settings().paths().base());
+  // shown as written, a relative path stays relative when saved again
+  ui->baseDirEdit->setText(settings().paths().base(false));
 
   ui->managedGameDirEdit->setText(QDir::toNativeSeparators(
       m_gameDir.absoluteFilePath(settings().game().plugin()->binaryName())));
@@ -75,6 +76,13 @@ void PathsSettingsTab::update()
 
   QString basePath = settings().paths().base();
 
+  // a relative base directory is relative to the instance folder
+  const QString dataPath = qApp->property("dataPath").toString();
+  QString newBasePath    = ui->baseDirEdit->text();
+  if (QDir::isRelativePath(QDir::fromNativeSeparators(newBasePath))) {
+    newBasePath = QDir::cleanPath(QDir(dataPath).absoluteFilePath(newBasePath));
+  }
+
   for (const Directory& dir :
        {Directory{ui->downloadDirEdit->text(), &PathSettings::setDownloads,
                   AppConfig::downloadPath()},
@@ -92,7 +100,7 @@ void PathsSettingsTab::update()
     std::tie(path, setter, defaultName) = dir;
 
     QString realPath = path;
-    realPath         = PathSettings::resolve(realPath, ui->baseDirEdit->text());
+    realPath         = PathSettings::resolve(realPath, newBasePath);
 
     if (!QDir(realPath).exists()) {
       if (!QDir().mkpath(realPath)) {
@@ -114,8 +122,7 @@ void PathsSettingsTab::update()
     }
   }
 
-  if (QFileInfo(ui->baseDirEdit->text()) !=
-      QFileInfo(qApp->property("dataPath").toString())) {
+  if (QFileInfo(newBasePath) != QFileInfo(dataPath)) {
     settings().paths().setBase(ui->baseDirEdit->text());
   } else {
     settings().paths().setBase("");
