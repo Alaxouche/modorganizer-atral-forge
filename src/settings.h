@@ -21,6 +21,8 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #define SETTINGS_H
 
 #include "envdump.h"
+#include <map>
+#include <optional>
 #include <filterwidget.h>
 #include <log.h>
 #include <lootcli/lootcli.h>
@@ -552,6 +554,11 @@ public:
 private:
   Settings& m_Parent;
   QSettings& m_Settings;
+
+  // read for every painted mod row (getFlags()) but only changed through the setters,
+  // so cached (from ModOrganizer2/modorganizer#2417)
+  mutable std::optional<bool> m_EndorsementIntegration;
+  mutable std::optional<bool> m_TrackedIntegration;
 };
 
 class SteamSettings
@@ -775,6 +782,12 @@ public:
 
 private:
   QSettings& m_Settings;
+
+  // read for every painted mod row but only changed through the setters, so cached
+  // (from ModOrganizer2/modorganizer#2417); the icons are keyed by column
+  mutable std::optional<bool> m_CollapsibleSeparatorsHighlightTo;
+  mutable std::optional<bool> m_CollapsibleSeparatorsHighlightFrom;
+  mutable std::map<int, bool> m_CollapsibleSeparatorsIcons;
 };
 
 class DiagnosticsSettings
