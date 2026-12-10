@@ -1,7 +1,25 @@
 #include "texteditor.h"
 #include "utility.h"
+#include <QFile>
 #include <QSplitter>
 #include <log.h>
+
+namespace
+{
+// the uibase of 2.5.2 cannot report whether readFileText() saw a byte order mark,
+// so look at the first bytes of the file here
+bool fileHasBOM(const QString& filename)
+{
+  QFile file(filename);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return false;
+  }
+
+  const QByteArray head = file.read(4);
+  return head.startsWith("\xEF\xBB\xBF") || head.startsWith("\xFF\xFE") ||
+         head.startsWith("\xFE\xFF");
+}
+}  // namespace
 
 using namespace MOBase;
 
@@ -81,7 +99,8 @@ bool TextEditor::load(const QString& filename)
 
   m_filename = filename;
 
-  const QString s = MOBase::readFileText(filename, &m_encoding, &m_needsBOM);
+  const QString s = MOBase::readFileText(filename, &m_encoding);
+  m_needsBOM     = fileHasBOM(filename);
 
   setPlainText(s);
   document()->setModified(false);
