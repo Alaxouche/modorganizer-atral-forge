@@ -116,22 +116,27 @@ void NexusBridge::nxmFilesAvailable(QString gameName, int modID, QVariant userDa
   if (iter != m_RequestIDs.end()) {
     m_RequestIDs.erase(iter);
 
-    QList<ModRepositoryFileInfo*> fileInfoList;
-
     QVariantMap resultInfo = resultData.toMap();
     QList resultList       = resultInfo["files"].toList();
 
-    for (const QVariant& file : resultList) {
-      ModRepositoryFileInfo temp;
-      QVariantMap fileInfo = file.toMap();
-      temp.uri             = fileInfo["file_name"].toString();
-      temp.name            = fileInfo["name"].toString();
-      temp.description     = BBCode::convertToHTML(fileInfo["description"].toString());
-      temp.version         = VersionInfo(fileInfo["version"].toString());
-      temp.categoryID      = fileInfo["category_id"].toInt();
-      temp.fileID          = fileInfo["file_id"].toInt();
-      temp.fileSize        = fileInfo["size"].toInt();
-      fileInfoList.append(&temp);
+    // the list used to hold the address of a loop local, so every entry pointed to a
+    // destroyed object (ModOrganizer2/modorganizer#2288); keep the objects alive until
+    // the slots, connected directly, have returned
+    std::vector<ModRepositoryFileInfo> files(resultList.size());
+    QList<ModRepositoryFileInfo*> fileInfoList;
+    fileInfoList.reserve(resultList.size());
+
+    for (qsizetype i = 0; i < resultList.size(); ++i) {
+      ModRepositoryFileInfo& info = files[i];
+      QVariantMap fileInfo        = resultList[i].toMap();
+      info.uri                    = fileInfo["file_name"].toString();
+      info.name                   = fileInfo["name"].toString();
+      info.description = BBCode::convertToHTML(fileInfo["description"].toString());
+      info.version     = VersionInfo(fileInfo["version"].toString());
+      info.categoryID  = fileInfo["category_id"].toInt();
+      info.fileID      = fileInfo["file_id"].toInt();
+      info.fileSize    = fileInfo["size"].toInt();
+      fileInfoList.append(&info);
     }
 
     emit filesAvailable(gameName, modID, userData, fileInfoList);
