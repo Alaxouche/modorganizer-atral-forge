@@ -170,7 +170,17 @@ DownloadManager::DownloadInfo* DownloadManager::DownloadInfo::createFromMetaData
 
   info->m_DownloadID = newDownloadID();
   info->m_Output.setFileName(filePath);
-  info->m_TotalSize      = fileSize ? *fileSize : QFileInfo(filePath).size();
+  if (fileSize) {
+    info->m_TotalSize = *fileSize;
+  } else {
+    // a symbolic link to an archive elsewhere has the size of its target (from
+    // iarna/modorganizer)
+    QFileInfo fileInfo(filePath);
+    if (fileInfo.isSymLink()) {
+      fileInfo = QFileInfo(fileInfo.symLinkTarget());
+    }
+    info->m_TotalSize = fileInfo.size();
+  }
   info->m_PreResumeSize  = info->m_TotalSize;
   info->m_CurrentUrl     = 0;
   info->m_Urls           = meta.url.split(";");
@@ -607,7 +617,9 @@ void DownloadManager::refreshList()
 
       DownloadInfo* info = DownloadInfo::createFromMetaData(
           metaDataOf(fileName + ".meta", lc + std::wstring(metaSuffix)), fileName,
-          m_ShowHidden, m_OutputDirectory, file.size);
+          m_ShowHidden, m_OutputDirectory,
+          // the listing gives 0 for a symbolic link, the size is then asked for
+          file.size != 0 ? std::optional<uint64_t>(file.size) : std::nullopt);
 
       if (info == nullptr) {
         continue;
@@ -1699,6 +1711,9 @@ QDateTime DownloadManager::getFileTime(int index) const
   DownloadInfo* info = m_ActiveDownloads.at(index);
   if (!info->m_Created.isValid()) {
     QFileInfo fileInfo(info->m_Output);
+    if (fileInfo.isSymLink()) {
+      fileInfo = QFileInfo(fileInfo.symLinkTarget());
+    }
     info->m_Created = fileInfo.birthTime();
     if (!info->m_Created.isValid())
       info->m_Created = fileInfo.metadataChangeTime();
