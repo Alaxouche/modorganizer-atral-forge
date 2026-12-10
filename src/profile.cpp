@@ -268,12 +268,18 @@ void Profile::doWriteModlist()
         } else {
           file->write("-");
         }
-        file->write(modInfo->name().toUtf8());
+        // the internal name: name() is translated for unmanaged mods ("Unmanaged: "),
+        // and readModlist() looks the names up by their internal name
+        file->write(modInfo->internalName().toUtf8());
         file->write("\r\n");
       }
     }
 
-    file->commit();
+    // QSaveFile keeps the old file when the write fails; say so instead of failing
+    // silently (a full disk)
+    if (!file->commit()) {
+      log::error("failed to write {}: {}", fileName, file->errorString());
+    }
   } catch (const std::exception& e) {
     reportError(tr("failed to write mod list: %1").arg(e.what()));
     return;
