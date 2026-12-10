@@ -2317,11 +2317,12 @@ std::vector<Mapping> OrganizerCore::fileMapping(const QString& profileName,
         tr("The designated write target \"%1\" is not enabled.").arg(customOverwrite));
   }
 
-  if (m_CurrentProfile->localSavesEnabled()) {
+  // the saves of the profile the mapping is for, which is not always the current one
+  // (IOrganizer::startApplication with a profile)
+  if (profile.localSavesEnabled()) {
     auto localSaves = gameFeatures().gameFeature<LocalSavegames>();
     if (localSaves != nullptr) {
-      MappingType saveMap =
-          localSaves->mappings(currentProfile()->absolutePath() + "/saves");
+      MappingType saveMap = localSaves->mappings(profile.absolutePath() + "/saves");
       result.reserve(result.size() + saveMap.size());
       result.insert(result.end(), saveMap.begin(), saveMap.end());
     } else {
