@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <QObject>
+#include <QTimer>
 
 #include "game_feature.h"
 #include "moddatachecker.h"
@@ -112,6 +113,9 @@ private:
 
   std::shared_ptr<CombinedModDataChecker> m_modDataChecker;
   std::shared_ptr<CombinedModDataContent> m_modDataContent;
+
+  // coalesces the updates requested by plugin events, see the constructor
+  QTimer m_updateTimer;
 };
 
 #endif

@@ -147,10 +147,23 @@ GameFeatures::GameFeatures(OrganizerCore* core, PluginContainer* plugins)
     });
   }
 
+  // one shared timer, started only when it is not already running, so that a burst
+  // of plugin events ends in a single update (from mo2-modern)
+  //
+  // a QTimer::singleShot() per event queued one update per event instead of one per
+  // interval, each a precise timer with no context object; loading the plugins asks
+  // for over a hundred at once
+  m_updateTimer.setSingleShot(true);
+  m_updateTimer.setTimerType(Qt::CoarseTimer);
+  m_updateTimer.setInterval(UPDATE_QUEUE_TIMER);
+  connect(&m_updateTimer, &QTimer::timeout, this, [this] {
+    updateCurrentFeatures();
+  });
+
   auto updateFeatures = [this] {
-    QTimer::singleShot(UPDATE_QUEUE_TIMER, [this] {
-      updateCurrentFeatures();
-    });
+    if (!m_updateTimer.isActive()) {
+      m_updateTimer.start();
+    }
   };
 
   connect(plugins, &PluginContainer::pluginEnabled, updateFeatures);
