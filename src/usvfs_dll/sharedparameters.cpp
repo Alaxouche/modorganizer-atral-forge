@@ -136,6 +136,14 @@ void SharedParameters::unregisterProcess(DWORD pid)
   spdlog::get("usvfs")->error("cannot unregister process {}, not in list", pid);
 }
 
+void SharedParameters::forgetProcesses(const std::vector<DWORD>& pids)
+{
+  bi::scoped_lock lock(m_mutex);
+  for (const DWORD pid : pids) {
+    m_processList.erase(pid);
+  }
+}
+
 void SharedParameters::blacklistExecutable(const std::string& name)
 {
   bi::scoped_lock lock(m_mutex);

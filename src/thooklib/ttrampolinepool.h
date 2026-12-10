@@ -34,6 +34,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #endif
 #include <boost/predef.h>
 #include <boost/thread.hpp>
+#include <atomic>
 #include <mutex>
 
 // #include <boost/thread/mutex.hpp>
@@ -209,7 +210,8 @@ private:
 
   static TrampolinePool* s_Instance;
 
-  bool m_FullBlock{false};
+  // read by the barrier of every thread; set once the process is exiting
+  std::atomic<bool> m_FullBlock{false};
 
   BufferMap m_Buffers;
 

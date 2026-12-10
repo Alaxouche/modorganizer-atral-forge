@@ -97,7 +97,10 @@ HookContext::~HookContext()
 {
   spdlog::get("usvfs")->info("releasing hook context");
 
-  s_Instance           = nullptr;
+  s_Instance = nullptr;
+  if (m_Exited) {
+    return;
+  }
   const auto userCount = m_Parameters->userDisconnected();
 
   if (userCount == 0) {
@@ -180,6 +183,21 @@ void HookContext::registerProcess(DWORD pid)
 void HookContext::unregisterCurrentProcess()
 {
   m_Parameters->unregisterProcess(::GetCurrentProcessId());
+}
+
+void HookContext::forgetProcesses(const std::vector<DWORD>& pids)
+{
+  m_Parameters->forgetProcesses(pids);
+}
+
+void HookContext::processExiting()
+{
+  if (m_Exited) {
+    return;
+  }
+  m_Exited = true;
+  m_Parameters->forgetProcesses({::GetCurrentProcessId()});
+  m_Parameters->userDisconnected();
 }
 
 std::vector<DWORD> HookContext::registeredProcesses() const

@@ -50,6 +50,8 @@ public:
   std::vector<DWORD> registeredProcesses() const;
   void registerProcess(DWORD pid);
   void unregisterProcess(DWORD pid);
+  // removes processes known to have ended, without complaining about those already gone
+  void forgetProcesses(const std::vector<DWORD>& pids);
 
   void blacklistExecutable(const std::string& name);
   void clearExecutableBlacklist();

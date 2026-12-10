@@ -35,7 +35,9 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 
 // note that there's a mix of boost and std filesystem stuff in this file and
 // that they're not completely compatible
+#include <atomic>
 #include <filesystem>
+#include <mutex>
 
 namespace bfs = boost::filesystem;
 namespace ush = usvfs::shared;
@@ -50,6 +52,9 @@ HMODULE dllModule              = nullptr;
 PVOID exceptionHandler         = nullptr;
 CrashDumpsType usvfs_dump_type = CrashDumpsType::None;
 std::wstring usvfs_dump_path;
+
+// connecting and disconnecting replace the context and the hook manager: one at a time
+std::recursive_mutex connectMutex;
 
 // this is called for every single file, so it's a bit long winded, but it's
 // as fast as it gets, probably
@@ -463,6 +468,7 @@ BOOL WINAPI usvfsConnectVFS(const usvfsParameters* params)
   }
 
   try {
+    std::lock_guard<std::recursive_mutex> lock(connectMutex);
     usvfsDisconnectVFS();
     context = new usvfs::HookContext(*params, dllModule);
 
@@ -482,7 +488,8 @@ void WINAPI usvfsDisconnectVFS()
 
   spdlog::get("usvfs")->debug("remove from process {}", GetCurrentProcessId());
 
-  // last counters before the process ends (ExitProcess and NtTerminateProcess come here)
+  std::lock_guard<std::recursive_mutex> lock(connectMutex);
+
   usvfs::stats::flush();
 
   if (manager != nullptr) {
@@ -494,6 +501,31 @@ void WINAPI usvfsDisconnectVFS()
     delete context;
     context = nullptr;
     spdlog::get("usvfs")->debug("vfs unloaded");
+  }
+}
+
+void usvfs::processExiting()
+{
+  static std::atomic<bool> exiting{false};
+  if (exiting.exchange(true)) {
+    return;
+  }
+
+  spdlog::get("usvfs")->debug("process {} exiting", GetCurrentProcessId());
+
+  // last counters before the process ends
+  usvfs::stats::flush();
+
+  if (context != nullptr) {
+    try {
+      context->processExiting();
+    } catch (const std::exception& e) {
+      spdlog::get("usvfs")->error("failed to leave the process list: {}", e.what());
+    }
+  }
+
+  if (manager != nullptr) {
+    HookLib::TrampolinePool::instance().setBlock(true);
   }
 }
 
@@ -520,6 +552,20 @@ bool processStillActive(DWORD pid)
   }
 }
 
+// A process that crashed or was killed never leaves the list itself: drop it once seen
+// ended, before its id goes to another process that would then pass for one of the VFS
+static void forgetEnded(const std::vector<DWORD>& ended)
+{
+  if (ended.empty()) {
+    return;
+  }
+  try {
+    context->forgetProcesses(ended);
+  } catch (const std::exception& e) {
+    spdlog::get("usvfs")->warn("failed to drop ended processes: {}", e.what());
+  }
+}
+
 BOOL WINAPI usvfsGetVFSProcessList(size_t* count, LPDWORD processIDs)
 {
   if (count == nullptr) {
@@ -531,7 +577,8 @@ BOOL WINAPI usvfsGetVFSProcessList(size_t* count, LPDWORD processIDs)
     *count = 0;
   } else {
     std::vector<DWORD> pids = context->registeredProcesses();
-    size_t realCount        = 0;
+    std::vector<DWORD> ended;
+    size_t realCount = 0;
     for (DWORD pid : pids) {
       if (processStillActive(pid)) {
         if ((realCount < *count) && (processIDs != nullptr)) {
@@ -539,8 +586,11 @@ BOOL WINAPI usvfsGetVFSProcessList(size_t* count, LPDWORD processIDs)
         }
 
         ++realCount;
-      }  // else the process has already ended
+      } else {
+        ended.push_back(pid);
+      }
     }
+    forgetEnded(ended);
     *count = realCount;
   }
   return TRUE;
@@ -556,12 +606,22 @@ BOOL WINAPI usvfsGetVFSProcessList2(size_t* count, DWORD** buffer)
   *count  = 0;
   *buffer = nullptr;
 
+  if (context == nullptr) {
+    return TRUE;
+  }
+
   std::vector<DWORD> pids = context->registeredProcesses();
-  auto last               = std::remove_if(pids.begin(), pids.end(), [](DWORD id) {
-    return !processStillActive(id);
+  std::vector<DWORD> ended;
+  auto last = std::remove_if(pids.begin(), pids.end(), [&](DWORD id) {
+    if (processStillActive(id)) {
+      return false;
+    }
+    ended.push_back(id);
+    return true;
   });
 
   pids.erase(last, pids.end());
+  forgetEnded(ended);
 
   if (pids.empty()) {
     return TRUE;

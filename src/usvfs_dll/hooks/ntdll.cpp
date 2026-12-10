@@ -1689,11 +1689,11 @@ NTSTATUS WINAPI usvfs::hook_NtTerminateProcess(HANDLE ProcessHandle,
   // case there's nothing to do
   //
   // if the current process exits normally, the ExitProcess() hook is called
-  // and disconnects from the vfs; if the current process crashes, this hook
-  // is not called, the process just dies
+  // and prepares the exit (usvfs::processExiting); if the current process
+  // crashes, this hook is not called, the process just dies
   //
   // but a process can also terminate itself, bypassing ExitProcess(), and
-  // ending up here, in which case the vfs should be disconnected
+  // ending up here, in which case the exit should be prepared too
   //
   // NtTerminateProcess() can be called two different ways to terminate the
   // current process:
@@ -1712,7 +1712,7 @@ NTSTATUS WINAPI usvfs::hook_NtTerminateProcess(HANDLE ProcessHandle,
                                 GetProcessId(ProcessHandle) == GetCurrentProcessId();
 
   if (isCurrentProcess) {
-    usvfsDisconnectVFS();
+    usvfs::processExiting();
   }
 
   res = ::NtTerminateProcess(ProcessHandle, ExitStatus);

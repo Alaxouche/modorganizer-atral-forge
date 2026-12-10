@@ -120,6 +120,11 @@ public:
   void registerProcess(DWORD pid);
   void unregisterCurrentProcess();
   std::vector<DWORD> registeredProcesses() const;
+  void forgetProcesses(const std::vector<DWORD>& pids);
+
+  // the process is ending: leaves the process list and the users of the VFS now, as
+  // the context is not destroyed (see usvfs::processExiting)
+  void processExiting();
 
   void blacklistExecutable(const std::wstring& executableName);
   void clearExecutableBlacklist();
@@ -168,10 +173,24 @@ private:
 
   HMODULE m_DLLModule;
 
+  bool m_Exited{false};
+
   // shared for readers, exclusive for writers, see contextlock.h
   mutable ContextLock m_Mutex;
 };
 
+}  // namespace usvfs
+
+namespace usvfs
+{
+// Called by the hooks of ExitProcess and NtTerminateProcess when the process ends
+// itself (defined in usvfs.cpp). The hooks and the context stay in place: other
+// threads may be inside a hook until Windows ends them, and removing the hooks or
+// freeing the context under them made processes crash on exit. The process leaves the
+// process list, the counters are written, and every hook passes its calls through from
+// then on (what the DLLs ending after the threads do goes to the disk, as when the
+// hooks were removed, and takes no lock a thread ended while holding).
+void processExiting();
 }  // namespace usvfs
 
 extern "C" DLLEXPORT usvfs::HookContext* WINAPI

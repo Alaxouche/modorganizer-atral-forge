@@ -2010,7 +2010,7 @@ VOID WINAPI usvfs::hook_ExitProcess(UINT exitCode)
   // nor does any pre/post call macro
   LOG_CALL().PARAM(exitCode);
 
-  usvfsDisconnectVFS();
+  processExiting();
 
   //  HookManager::instance().removeHook("ExitProcess");
   //  PRE_REALCALL

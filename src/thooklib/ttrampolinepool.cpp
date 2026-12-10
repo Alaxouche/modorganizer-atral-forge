@@ -70,7 +70,7 @@ void TrampolinePool::initialize()
 
 void TrampolinePool::setBlock(bool block)
 {
-  m_FullBlock = block;
+  m_FullBlock.store(block);
 }
 
 #if BOOST_ARCH_X86_64
@@ -592,7 +592,7 @@ LPVOID TrampolinePool::release(LPVOID function)
 
 LPVOID TrampolinePool::barrierInt(LPVOID func)
 {
-  if (m_FullBlock) {
+  if (m_FullBlock.load(std::memory_order_relaxed)) {
     return nullptr;
   }
 
