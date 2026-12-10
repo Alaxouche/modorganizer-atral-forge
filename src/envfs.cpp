@@ -197,7 +197,10 @@ private:
   }
 };
 
-constexpr std::size_t AllocSize = 1024 * 1024;
+// one buffer per level of depth, kept by each walker of the thread pools for the next
+// walk: with 1 MiB, the ten refresher threads held about 100 MiB for good. A folder
+// that does not fit is read in more calls.
+constexpr std::size_t AllocSize = 64 * 1024;
 static ThreadPool<HandleCloserThread> g_handleClosers;
 
 void setHandleCloserThreadCount(std::size_t n)
