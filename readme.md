@@ -20,6 +20,57 @@ The fork keeps the behavior and the plugin API of the official release. Most cha
 - The official usvfs works. Two launch optimizations use functions that the official usvfs does not have (`usvfsVirtualLinkDirectoryListing` and `usvfsVirtualLinkReserve`). MO2 looks them up at run time and, when they are missing, builds the VFS the official way.
 - New settings are stored in `ModOrganizer.ini` under `[Settings]`. New mod data is stored in the mod's `meta.ini`. Both are listed at the end of the changes.
 
+## Benchmark
+
+Measured on 2026-12-10, official Mod Organizer 2.5.2 with its usvfs 0.5.6.1 against this build with usvfs 0.5.7.2-atral-forge.13 (branch `usvfs-atral-forge`).
+
+**Setup.** A throwaway copy of a Skyrim Special Edition list: 3,929 mods (3,649 enabled), 414,652 files, 3,855 plugins. The copy has every folder and file name of the mods, overwrite, downloads and game folder, the real `meta.ini` and `.meta` files, and the first 256 KB of every plugin; the other files are empty. Both builds ran with the same official 2.5.2 DLLs, plugins and settings, minimized, on the same PC, with nothing else running. Each run follows the same scenario, driven by a Python plugin: startup, five forced refreshes, three launches of a test program through the VFS (the first one probes the whole `Data` folder; a file is added to a mod between the second and the third), then a mod enabled and disabled. Five repetitions of each configuration in a rotated order, after a warm-up run. The crossed configurations (official exe with the new usvfs, and the reverse) show which part each gain comes from.
+
+Median of the five runs, with the range in parentheses.
+
+| Step | Official 2.5.2 | Atral Forge | Gain |
+|---|---|---|---|
+| Startup: plugins loaded | 1.0 s (0.9-1.2) | 1.2 s (0.8-1.4) | 13 % slower |
+| Startup: window ready | 8.9 s (7.9-10.9) | 5.2 s (3.8-6.6) | 1.7x |
+| Startup: first refresh done | 9.2 s (8.0-10.5) | 3.3 s (2.4-5.8) | 2.8x |
+| Forced refresh (F5), all 25 | 7.2 s (2.4-7.6) | 1.3 s (1.0-1.6) | 5.4x |
+| Enable a mod, until the refresh is done | 2.3 s (one run) | 20 ms (16-23) | 115x |
+| Disable that mod | 1.2 s (one run) | 5 ms (5-6) | 240x |
+| Launch 1 (VFS built), click to process start | 7.9 s (7.0-10.2) | 3.8 s (3.8-4.2) | 2.1x |
+| Launch 2 (nothing changed), click to process start | 6.5 s (6.4-6.9) | 0.27 s (0.23-0.47) | 24x |
+| Launch 3 (a mod gained a file), click to process start | 7.0 s (6.4-8.7) | 4.6 s (4.4-5.1) | 1.5x |
+| Launch 1, until the probe of `Data` ends | 110 s (102-169) | 52 s (42-62) | 2.1x |
+| Launch 2 + the refresh after it | 14.3 s (9.7-14.6) | 2.3 s (2.0-2.4) | 6.1x |
+| Whole scenario | 212 s (194-276) | 90 s (74-98) | 2.4x |
+| Peak private memory of MO2 | 1,137 MB | 917 MB | -19 % |
+| Peak working set of MO2 | 1,411 MB | 1,096 MB | -22 % |
+| CPU time of MO2 | 111 s | 96 s | -13 % |
+
+What the test program measured inside the VFS (first launch):
+
+| Step | Official usvfs 0.5.6.1 | usvfs Atral Forge | No VFS (merged folder of hard links) |
+|---|---|---|---|
+| List all of `Data`, recursively | 27.1 s | 4.2 s | 1.4 s |
+| List the root of `Data`, 10 times | 3,287 ms | 40 ms | 13 ms |
+| Search `*_DISTR.ini`, 10 times | 302 ms | 12 ms | 9 ms |
+| List `SKSE\Plugins`, 10 times | 693 ms | 11 ms | 2 ms |
+| Attributes of every file | 18.6 s | 11.9 s | 3.2 s |
+| As many missing files tested | 11.7 s | 2.3 s | 1.9 s |
+| Open and close every file | 26.5 s | 18.6 s | 12.6 s |
+| Attributes + open, 1 thread | 5.1 s | 3.6 s | 2.2 s |
+| Same, 4 threads | 3.0 s | 1.1 s | 0.7 s |
+| Same, 8 threads | 2.9 s | 0.8 s | 0.6 s |
+
+**Where the gains come from.** With the official exe and the new usvfs, refreshes and toggles stay those of the official build, the start of a launch is slower (first launch 10.5 s against 7.9 s, unchanged relaunch 7.8 s against 6.5 s), and file access inside the VFS gets the new usvfs speed. With this exe and the official usvfs, refreshes and toggles get the new speed and file access stays official. The reuse of an unchanged VFS works with either usvfs (0.31 s to the process start with the official usvfs). Building the VFS from the walk's listings and sizing its tree need the new usvfs: the VFS build takes 7.9 s with the official usvfs and 3.7 s with the new one.
+
+**Same result.** After the last step, every configuration has the same mods, priorities, enabled states and plugins (load order, flags, masters) as the official build. The only difference is wanted: 38 mods whose only folder is a framework configuration folder (`BaseObjectSwapper`, `KeywordItemDistributor`, see `extra_data_folders`) are reported as valid instead of "no valid game data".
+
+**Stability.** The official 2.5.2 exe crashed 7 times in 11 runs of the scenario, always after the third launch, with a heap corruption (`0xc0000374` in `ntdll.dll`); the toggle times of the official build come from the one run that reached that step. The Atral Forge exe did not crash.
+
+**In the game.** The game and its SKSE plugins make the calls of the second table. As an example, the work Open Animation Replacer does at game start (walk its folders, list 26,219 `.hkx` files, read and hash 996 MB), run through the VFS on the real files of the list, takes 25.5 s with the official usvfs and 5.2 s with the new one (median of 3). The [README of the `usvfs-atral-forge` branch](https://github.com/Alaxouche/modorganizer-atral-forge/tree/usvfs-atral-forge#measured) has these runs and the answers that differ: the official 0.5.6.1 missed 1,312 files in a second listing of `Data`, and gave the path in the mod folder to `GetFinalPathNameByHandle` instead of the virtual path.
+
+**Limits.** The numbers come from one PC and one list. A full game launch was not timed. Peak handles are higher with this build (3,289 against 2,527). One official run had two forced refreshes of 2.4-2.7 s instead of about 7 s; the others did not.
+
 ## Changes
 
 Times are from the 3,600 mod list unless stated otherwise.
