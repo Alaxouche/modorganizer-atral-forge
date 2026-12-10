@@ -69,7 +69,9 @@ can load it; the MO2 Atral Forge executable also uses the functions it adds.
      pass its calls through, and leaves the rest to Windows;
    - processes that crashed or were killed stayed in the shared process list; they are
      dropped once seen ended, before their id goes to another process that would then
-     pass for one of the VFS. Connecting and disconnecting are serialized;
+     pass for one of the VFS. Connecting and disconnecting are serialized. Each entry
+     carries the process's creation time, so a later process given the same id no
+     longer passes for it;
    - `FindFirstFileExW` searches a `\\?\` path as it was given (no length limit, names
      ending in a dot or a space), and no longer makes a failed search a second time in
      the folder the tree reroutes the parent to. The first search already lists the
@@ -98,9 +100,11 @@ can load it; the MO2 Atral Forge executable also uses the functions it adds.
    does when only the last name is missing. That folder is now checked on the disk once
    and the answer given without a system call: `NtQueryAttributesFile`,
    `NtQueryFullAttributesFile`, `GetFileAttributesW` and `GetFileAttributesExW` (and the
-   ANSI ones over them) return the same status and error as before. A search for one
-   such name (`FindFirstFileEx` without wildcards) goes straight to the one folder that
-   can have it instead of building a listing of the virtual folder first, and a search
+   ANSI ones over them) return the same status and error as before. `NtOpenFile`, and
+   `NtCreateFile` opening an existing file (`FILE_OPEN`, `FILE_OVERWRITE`), give "path
+   not found" the same way below such a folder; creates still go to the disk. A search
+   for one such name (`FindFirstFileEx` without wildcards) goes straight to the one
+   folder that can have it instead of building a listing of the virtual folder first, and a search
    for one name the tree has no longer reads the folder's own entries, which the tree's
    entry replaces. What is known of a folder is kept while the process has changed no
    file, the tree has not changed and `USVFS_MISSING_TTL_MS` (30 s by default, `0`
