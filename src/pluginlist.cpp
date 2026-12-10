@@ -35,6 +35,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QRegularExpression>
 #include <QSortFilterProxyModel>
 #include <QString>
+#include <QStringDecoder>
 #include <QtDebug>
 
 #include <esptk/espfile.h>
@@ -57,6 +58,38 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 
 using namespace MOBase;
 using namespace MOShared;
+
+// plugin header strings have no declared encoding: tools write UTF-8, older ones the
+// Windows code page; try UTF-8 first and fall back to windows-1252 (from
+// ModOrganizer2/modorganizer#2444)
+static QString DecodeHeaderString(const std::string& text)
+{
+  // the strings are null-terminated
+  const QByteArrayView bytes(text.c_str());
+
+  // stateless, so that a sequence cut off at the end counts as invalid
+  QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+  QString decoded = utf8.decode(bytes);
+  if (!utf8.hasError()) {
+    return decoded;
+  }
+
+  // windows-1252 is latin-1 except for 0x80-0x9F; done here since a QStringDecoder for
+  // it needs ICU
+  static const char16_t cp1252[32] = {
+      0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+      0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+      0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+      0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
+
+  QString result;
+  result.reserve(bytes.size());
+  for (const char c : bytes) {
+    const auto b = static_cast<unsigned char>(c);
+    result.append(b >= 0x80 && b <= 0x9F ? QChar(cp1252[b - 0x80]) : QChar(b));
+  }
+  return result;
+}
 
 static QString TruncateString(const QString& text)
 {
@@ -2265,8 +2298,8 @@ PluginList::readHeader(const QString& fullPath, bool lightSupported,
     header.hasNoRecords    = file.isDummy();
     header.formVersion     = file.formVersion();
     header.headerVersion   = file.headerVersion();
-    header.author          = QString::fromLatin1(file.author().c_str());
-    header.description     = QString::fromLatin1(file.description().c_str());
+    header.author          = DecodeHeaderString(file.author());
+    header.description     = DecodeHeaderString(file.description());
 
     for (auto&& m : file.masters()) {
       header.masters.insert(QString::fromStdString(m));
