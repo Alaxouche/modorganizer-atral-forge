@@ -240,6 +240,9 @@ private:
     bool m_ReQueried;
     bool m_AskIfNotFound;
 
+    // installed/uninstalled state to restore when a re-query ends with STATE_READY
+    DownloadState m_StateBeforeQuery = STATE_READY;
+
     quint32 m_TaskProgressId;
 
     MOBase::ModRepositoryFileInfo* m_FileInfo{nullptr};
@@ -887,6 +890,9 @@ private:
   SignalDownloadCallback m_DownloadRemoved;
 
   bool m_ShowHidden;
+
+  // true while queryInfoMd5() hashes a file, the progress dialog runs the event loop
+  bool m_HashingForQuery = false;
 
   MOBase::IPluginGame const* m_ManagedGame;
 };
