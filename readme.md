@@ -112,6 +112,35 @@ Settings > Theme turns the themed title bars and dialog buttons off.
 - **Merged mods.** A mod installed from several archives with "Merge" now releases all of them when it is removed or replaced, so "Delete Uninstalled Downloads" can remove them. The merge flag of `InstallationManager::doInstall` was never set, which cleared the installed Nexus files of a merged mod; it now follows the choice of the "Mod Exists" dialog.
 - **`msvcp140_atomic_wait.dll`.** The thread pools wait with `WaitOnAddress` from Windows. With `std::atomic::wait`, MO2 needed a DLL that the official release does not ship, and did not start without it.
 - **Dark title bar.** It no longer turns light when Qt replaces the main window's native window (QtWebEngine, OpenGL).
+- **Long paths.** The `longPathAware` setting of the manifest was declared in a namespace Windows does not read, so long paths were never enabled.
+
+### Fixes from the upstream issue tracker
+
+These bugs are reported on the [MO2 issue tracker](https://github.com/ModOrganizer2/modorganizer/issues) and are not fixed in 2.5.2.
+
+- **Lists written on a full disk** (#1651, #2311, #2445). The modlist, plugin and archive lists are written through QSaveFile, which keeps the old file when the write fails. The uibase of 2.5.2 deleted the old file first.
+- **Mods lost from `modlist.txt`** (#1598, #1945). The internal name of a mod is written, not its display name.
+- **Problems check during a plugin refresh** (#1535). The refresh waits up to 3 s for a running diagnose plugin instead of rebuilding the list under it.
+- **Installed state lost by a query** (#1452, #1851). Querying Nexus info for an installed download kept it marked installed.
+- **Crash when a download is removed during a query** (#1231). The download is looked up again after each dialog and after hashing.
+- **Wrong download marked installed** (#1590). Downloads added or removed during an installation shifted the index.
+- **Downloads on network paths** (#1653). Opening a download or its meta file works on UNC paths.
+- **Redirected downloads** (#2298). A download from an url without a file name takes the name of the url it ended on instead of "unknown".
+- **Restore of the plugin list** (#2448). A plugin list save queued behind a refresh no longer writes the old list over the restored files.
+- **`onFinishedRun` callbacks** (#2280). They run after the refresh that follows a program, so they see its files.
+- **Saves of another profile** (#1681). `startApplication()` with a profile maps the local saves of that profile.
+- **Primary category** (#1481). Setting categories on several mods keeps their primary category unless one is picked.
+- **Forced libraries** (#1768). The switch of an executable is kept when its list is empty.
+- **Data tab sizes** (#1454). Loose files no longer show the size of the archive entry they replace.
+- **Moving several plugins** (#1999, #1991). A master moved with its child stays above it, the selection keeps its order, and a plugin stopped by the master rules is logged.
+- **Mod names from plugins** (#2336). `createMod()` applies the rules of the create mod dialog; a `/` made a mod that could not be removed.
+- **Relative base directory** (#1971). It is relative to the instance folder, not to the working directory.
+- **Update after a canceled one** (#2124). The new installer gets another name when the old one is still in use.
+- **Tutorial tooltips** (#2160). No more Qt warning for the injected `mouse` parameter.
+
+### Backported from 2.5.3
+
+Upstream commits made after 2.5.2 that apply without a uibase or plugin API change: notifications window columns (#2128), NXM link before an instance is selected (#2144), instance selection message (#2154), byte order mark kept by the text editor (#2213, the BOM is detected in MO2 since the 2.5.2 uibase cannot report it), category table speed (#2229, #2230), archive parsing refresh speed (#2239), conflicts between hidden files (#2148), CombinedModDataContent (#2278), high DPI attribute (#2283), category tooltips (#2339), header guards (#2364), working directory crash (#2379), `-i ""` (#2341), icon painting (#2362), mod update check accuracy (#2385), LOOT order applied only on "Apply" (#2382), text file reading, local saves sent to the Recycle Bin (#2401), modlist comment line endings (#2439) and the long path manifest.
 
 ### Diagnostics
 
@@ -151,6 +180,18 @@ Some features take ideas from other projects. They were written again for this f
 - three plugins by Arisinka on Nexus Mods (themed title bars, readable dialog buttons, removing several downloads);
 - MO2 Author Column by MaskPlague (author column);
 - MO2 Improved and Hide Pointless Files (right pane tab order, SKSE logs tab, files no game reads).
+
+Code taken from other forks and pull requests, under the same license:
+
+- [ModOrganizer2/modorganizer#2450](https://github.com/ModOrganizer2/modorganizer/pull/2450): disabled locked plugins are not placed;
+- [#2444](https://github.com/ModOrganizer2/modorganizer/pull/2444): plugin author and description decoded as UTF-8, with windows-1252 as the fallback;
+- [#2288](https://github.com/ModOrganizer2/modorganizer/pull/2288): the file list of a mod pointed to destroyed objects (fixed here without the leak of the pull request);
+- [#2406](https://github.com/ModOrganizer2/modorganizer/pull/2406): pending download rows guarded, downloads folder watcher debounced;
+- [#2454](https://github.com/ModOrganizer2/modorganizer/pull/2454): counters that overflowed, plugin rows removed in the mod info dialog, file tree renames and deletions;
+- [#2417](https://github.com/ModOrganizer2/modorganizer/pull/2417), in part: settings and icons cached for painting, cheaper conflict checks, plugin stems computed once per mod;
+- the daescha fork: one change notification for a selection of mods;
+- the iarna fork: size and date of symbolic links in the downloads folder;
+- the mo2-modern fork: one timer for game feature updates.
 
 ## Building
 
