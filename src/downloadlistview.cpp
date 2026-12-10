@@ -325,6 +325,41 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
     });
   }
 
+  // the downloads running or paused now; resuming one is done by its row, which does
+  // not run the event loop, so the rows stay valid while the list is gone through
+  QList<int> running, paused;
+  for (int row = 0; row < m_Manager->numTotalDownloads(); ++row) {
+    const DownloadManager::DownloadState state = m_Manager->getState(row);
+    if (state == DownloadManager::STATE_DOWNLOADING) {
+      running.append(row);
+    } else if (state == DownloadManager::STATE_PAUSED) {
+      paused.append(row);
+    }
+  }
+  if (!running.isEmpty() || !paused.isEmpty()) {
+    menu.addSeparator();
+  }
+  if (!running.isEmpty()) {
+    menu.addAction(tr("Pause %1 Downloads").arg(running.size()), [=] {
+      for (const int row : running) {
+        if (row < m_Manager->numTotalDownloads() &&
+            m_Manager->getState(row) == DownloadManager::STATE_DOWNLOADING) {
+          issuePause(row);
+        }
+      }
+    });
+  }
+  if (!paused.isEmpty()) {
+    menu.addAction(tr("Resume %1 Paused Downloads").arg(paused.size()), [=] {
+      for (const int row : paused) {
+        if (row < m_Manager->numTotalDownloads() &&
+            m_Manager->getState(row) == DownloadManager::STATE_PAUSED) {
+          issueResume(row);
+        }
+      }
+    });
+  }
+
   menu.exec(viewport()->mapToGlobal(point));
 }
 
