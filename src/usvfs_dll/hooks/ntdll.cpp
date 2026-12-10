@@ -1335,6 +1335,13 @@ NTSTATUS ntdll_mess_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
     info.path     = fullName;
     info.rerouted = redir.redirected;
 
+    // a path below a folder the disk does not have: the disk would say so
+    if (!redir.redirected && knownBelowMissing(callContext, ObjectAttributes, fullName)) {
+      usvfs::stats::noteAnswered();
+      usvfs::stats::noteStatus(false, STATUS_OBJECT_PATH_NOT_FOUND);
+      return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+
     PRE_REALCALL
     res = ::NtOpenFile(FileHandle, DesiredAccess, adjustedAttributes.get(),
                        IoStatusBlock, ShareAccess, OpenOptions);
@@ -1484,6 +1491,17 @@ NTSTATUS ntdll_mess_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess,
 
     unique_ptr_deleter<OBJECT_ATTRIBUTES> adjustedAttributes =
         makeObjectAttributes(redir, ObjectAttributes);
+
+    // opening an existing file below a folder the disk does not have: the disk would
+    // say the path is not found (a create would make the folder fail the same way, but
+    // creates go to the overwrite and are left to the disk)
+    if (!rerouter.wasRerouted() &&
+        (CreateDisposition == FILE_OPEN || CreateDisposition == FILE_OVERWRITE) &&
+        knownBelowMissing(callContext, ObjectAttributes, inPath)) {
+      usvfs::stats::noteAnswered();
+      usvfs::stats::noteStatus(false, STATUS_OBJECT_PATH_NOT_FOUND);
+      return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
 
     PRE_REALCALL
     res = ::NtCreateFile(FileHandle, DesiredAccess, adjustedAttributes.get(),
