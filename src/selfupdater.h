@@ -118,7 +118,7 @@ signals:
   void motdAvailable(const QString& motd);
 
 private:
-  void openOutputFile(const QString& fileName);
+  bool openOutputFile(const QString& fileName);
   void download(const QString& downloadLink);
   void installUpdate();
   void report7ZipError(const QString& errorMessage);
