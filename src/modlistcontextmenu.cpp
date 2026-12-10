@@ -185,6 +185,7 @@ void ModListPrimaryCategoryMenu::populate(const CategoryFactory* factory,
                                           ModInfo::Ptr mod)
 {
   clear();
+  m_Picked                        = false;
   const std::set<int>& categories = mod->getCategories();
   for (int categoryID : categories) {
     int catIdx            = factory->getCategoryIndex(categoryID);
@@ -193,6 +194,11 @@ void ModListPrimaryCategoryMenu::populate(const CategoryFactory* factory,
       QRadioButton* categoryBox =
           new QRadioButton(factory->getCategoryName(catIdx).replace('&', "&&"), this);
       categoryBox->setChecked(categoryID == mod->primaryCategory());
+      connect(categoryBox, &QRadioButton::toggled, this, [this](bool checked) {
+        if (checked) {
+          m_Picked = true;
+        }
+      });
       action->setDefaultWidget(categoryBox);
       action->setData(categoryID);
     } catch (const std::exception& e) {
@@ -206,6 +212,10 @@ void ModListPrimaryCategoryMenu::populate(const CategoryFactory* factory,
 
 int ModListPrimaryCategoryMenu::primaryCategory() const
 {
+  if (!m_Picked) {
+    return -1;
+  }
+
   for (QAction* action : actions()) {
     QWidgetAction* widgetAction = qobject_cast<QWidgetAction*>(action);
     if (widgetAction) {
