@@ -4029,6 +4029,7 @@ void MainWindow::on_restoreButton_clicked()
   if (!choice.isEmpty()) {
     QString loadOrderName = m_OrganizerCore.currentProfile()->getLoadOrderFileName();
     QString lockedName    = m_OrganizerCore.currentProfile()->getLockedOrderFileName();
+    m_OrganizerCore.discardQueuedPluginListSaves();
     if (!shellCopy(pluginName + "." + choice, pluginName, true, this) ||
         !shellCopy(loadOrderName + "." + choice, loadOrderName, true, this) ||
         !shellCopy(lockedName + "." + choice, lockedName, true, this)) {
