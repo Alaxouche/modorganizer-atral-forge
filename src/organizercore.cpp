@@ -34,6 +34,7 @@
 #include "thread_utils.h"
 #include "virtualfiletree.h"
 #include <dataarchives.h>
+#include <filesystemutilities.h>
 #include <ipluginmodpage.h>
 #include <localsavegames.h>
 #include <questionboxmemory.h>
@@ -740,6 +741,21 @@ MOBase::IPluginGame* OrganizerCore::getGame(const QString& name) const
 
 MOBase::IModInterface* OrganizerCore::createMod(GuessedValue<QString>& name)
 {
+  // plugins can pass any name; a "/" would create nested folders and a mod that can't
+  // be removed, so apply the same rules as the create mod dialog
+  QString fixedName = name;
+  if (!fixDirectoryName(fixedName)) {
+    log::error("can't create a mod named '{}', the name is not a valid folder name",
+               static_cast<const QString&>(name));
+    return nullptr;
+  }
+  if (fixedName != static_cast<const QString&>(name)) {
+    log::warn("mod name '{}' changed to '{}' to be a valid folder name",
+              static_cast<const QString&>(name), fixedName);
+    name->clear();
+    name->append(fixedName);
+  }
+
   auto result = m_InstallationManager.testOverwrite(name);
   if (!result) {
     return nullptr;
