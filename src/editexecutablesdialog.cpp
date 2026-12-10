@@ -254,9 +254,15 @@ bool EditExecutablesDialog::commitChanges()
     }
 
     if (auto libraryList = m_forcedLibraries.find(e.title())) {
-      if (libraryList && !libraryList->value.empty()) {
-        profile->setForcedLibrariesEnabled(e.title(), libraryList->enabled);
-        profile->storeForcedLibraries(e.title(), libraryList->value);
+      if (libraryList) {
+        // "enabled" was only kept with a non-empty list, so unticking the box with an
+        // empty list was lost (it defaults to enabled) on the next opening
+        if (!libraryList->value.empty() || !libraryList->enabled) {
+          profile->setForcedLibrariesEnabled(e.title(), libraryList->enabled);
+        }
+        if (!libraryList->value.empty()) {
+          profile->storeForcedLibraries(e.title(), libraryList->value);
+        }
       }
     }
   }
