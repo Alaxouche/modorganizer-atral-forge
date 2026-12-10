@@ -192,9 +192,10 @@ void SelfUpdater::startUpdate()
     for (const QJsonValue& assetVal : latestRelease["assets"].toArray()) {
       QJsonObject asset = assetVal.toObject();
       if (asset["content_type"].toString() == "application/x-msdownload") {
-        openOutputFile(asset["name"].toString());
-        download(asset["browser_download_url"].toString());
         found = true;
+        if (openOutputFile(asset["name"].toString())) {
+          download(asset["browser_download_url"].toString());
+        }
         break;
       }
     }
@@ -228,14 +229,41 @@ void SelfUpdater::closeProgress()
   }
 }
 
-void SelfUpdater::openOutputFile(const QString& fileName)
+bool SelfUpdater::openOutputFile(const QString& fileName)
 {
-  QString outputPath =
-      QDir::fromNativeSeparators(qApp->property("dataPath").toString()) + "/" +
-      fileName;
-  log::debug("downloading to {}", outputPath);
-  m_UpdateFile.setFileName(outputPath);
-  m_UpdateFile.open(QIODevice::WriteOnly);
+  const QString dir =
+      QDir::fromNativeSeparators(qApp->property("dataPath").toString()) + "/";
+
+  // the installer of an earlier attempt can still be there and in use (it is removed
+  // right after being started, which fails while it runs), so fall back to another
+  // name instead of writing nowhere
+  const QFileInfo info(fileName);
+  for (int i = 0; i < 10; ++i) {
+    const QString outputPath =
+        dir + (i == 0 ? fileName
+                      : QString("%1-%2.%3")
+                            .arg(info.completeBaseName())
+                            .arg(i)
+                            .arg(info.suffix()));
+
+    if (QFile::exists(outputPath) && !QFile::remove(outputPath)) {
+      log::debug("can't remove the old update file {}", outputPath);
+      continue;
+    }
+
+    m_UpdateFile.setFileName(outputPath);
+    if (m_UpdateFile.open(QIODevice::WriteOnly)) {
+      log::debug("downloading to {}", outputPath);
+      return true;
+    }
+
+    log::debug("can't open {}: {}", outputPath, m_UpdateFile.errorString());
+  }
+
+  reportError(tr("Failed to create the file for the update in %1: %2")
+                  .arg(QDir::toNativeSeparators(dir))
+                  .arg(m_UpdateFile.errorString()));
+  return false;
 }
 
 void SelfUpdater::download(const QString& downloadLink)
@@ -283,7 +311,9 @@ void SelfUpdater::downloadFinished()
     if (m_Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 302) {
       QUrl url =
           m_Reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+      // drop what the redirect page wrote
       m_UpdateFile.reset();
+      m_UpdateFile.resize(0);
       download(url.toString());
       return;
     }
