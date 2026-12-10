@@ -3,8 +3,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include <boost/filesystem.hpp>
 
@@ -201,6 +203,42 @@ TEST(SkipFilesTest, SkipFilesTest)
 
   // write to readme.skip should create a file in overwrite
   write_content(data / "readme.skip", "readme.skip in overwrite");
+}
+
+// short-lived threads that go through the hooks must not leave handles behind: the
+// per-thread barrier state used to rebuild Boost's thread data (and its Event) while
+// Boost was tearing it down at thread exit, one leaked handle per thread
+TEST(ThreadChurnTest, ThreadChurnTest)
+{
+  const auto readme = parameters.data() / "readme.txt";
+
+  std::atomic<int> failures{0};
+  auto churn = [&](int count) {
+    for (int i = 0; i < count; ++i) {
+      std::thread thread([&] {
+        const HANDLE handle =
+            ::CreateFileW(readme.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+          ++failures;
+        } else {
+          ::CloseHandle(handle);
+        }
+      });
+      thread.join();
+    }
+  };
+
+  churn(50);
+
+  DWORD before = 0;
+  ASSERT_TRUE(::GetProcessHandleCount(::GetCurrentProcess(), &before));
+  churn(2000);
+  DWORD after = 0;
+  ASSERT_TRUE(::GetProcessHandleCount(::GetCurrentProcess(), &after));
+
+  ASSERT_EQ(0, failures.load());
+  ASSERT_LT(after, before + 100) << "handles " << before << " -> " << after;
 }
 
 int main(int argc, char* argv[])

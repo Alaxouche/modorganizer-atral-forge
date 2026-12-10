@@ -38,6 +38,8 @@ namespace HookLib
 
 TrampolinePool* TrampolinePool::s_Instance = nullptr;
 
+thread_local TrampolinePool::TThreadMap* TrampolinePool::s_ThreadGuards = nullptr;
+
 TrampolinePool::TrampolinePool() : m_MaxTrampolineSize(sizeof(LPVOID))
 {
   m_BarrierAddr = &TrampolinePool::barrier;
@@ -69,9 +71,6 @@ void TrampolinePool::initialize()
 void TrampolinePool::setBlock(bool block)
 {
   m_FullBlock = block;
-  if (m_ThreadGuards.get() == nullptr) {
-    m_ThreadGuards.reset(new TThreadMap());
-  }
 }
 
 #if BOOST_ARCH_X86_64
@@ -486,11 +485,44 @@ LPVOID TrampolinePool::currentBufferAddress(LPVOID addressNear)
 
 void TrampolinePool::forceUnlockBarrier()
 {
-  if (m_ThreadGuards.get() != nullptr) {
-    for (auto funcId : *m_ThreadGuards) {
-      (*m_ThreadGuards)[funcId.first] = nullptr;
+  TThreadMap* guards = s_ThreadGuards;
+  if ((guards != nullptr) && (guards != threadGone())) {
+    for (auto& funcId : *guards) {
+      funcId.second = nullptr;
     }
   }  // else no barriers to unlock
+}
+
+TrampolinePool::TThreadMap* TrampolinePool::threadGuards()
+{
+  TThreadMap* guards = s_ThreadGuards;
+  if (guards == nullptr) {
+    guards         = new TThreadMap();
+    s_ThreadGuards = guards;
+  } else if (guards == threadGone()) {
+    return nullptr;
+  }
+  return guards;
+}
+
+// static
+void TrampolinePool::threadDetach()
+{
+  TThreadMap* guards = s_ThreadGuards;
+  if (guards == threadGone()) {
+    return;
+  }
+  if (guards != nullptr) {
+    for (const auto& funcId : *guards) {
+      if (funcId.second != nullptr) {
+        // a hook is still running on this thread (it ended the thread from within its
+        // reroute): its release needs the map, keep it
+        return;
+      }
+    }
+    delete guards;
+  }
+  s_ThreadGuards = threadGone();
 }
 
 TrampolinePool::BufferMap::iterator TrampolinePool::allocateBuffer(LPVOID addressNear)
@@ -564,14 +596,19 @@ LPVOID TrampolinePool::barrierInt(LPVOID func)
     return nullptr;
   }
 
-  if (m_ThreadGuards.get() == nullptr) {
-    m_ThreadGuards.reset(new TThreadMap());
+  TThreadMap* guards = threadGuards();
+  if (guards == nullptr) {
+    // thread detaching
+    return nullptr;
   }
 
-  auto iter = m_ThreadGuards->find(func);
-  if ((iter == m_ThreadGuards->end()) || (iter->second == nullptr)) {
-    (*m_ThreadGuards)[func] = reinterpret_cast<LPVOID>(1);
-    return &(*m_ThreadGuards)[func];
+  auto iter = guards->find(func);
+  if (iter == guards->end()) {
+    iter = guards->emplace(func, nullptr).first;
+  }
+  if (iter->second == nullptr) {
+    iter->second = reinterpret_cast<LPVOID>(1);
+    return &iter->second;
   } else {
     return nullptr;
   }
@@ -580,19 +617,16 @@ LPVOID TrampolinePool::barrierInt(LPVOID func)
 LPVOID TrampolinePool::releaseInt(LPVOID func)
 {
   DWORD lastError = GetLastError();
-  if (m_ThreadGuards.get() == nullptr) {
-    m_ThreadGuards.reset(new TThreadMap());
-  }
-
-  auto iter = m_ThreadGuards->find(func);
-  if (iter == m_ThreadGuards->end()) {
+  TThreadMap* guards = threadGuards();
+  auto iter          = (guards != nullptr) ? guards->find(func) : TThreadMap::iterator();
+  if ((guards == nullptr) || (iter == guards->end())) {
     spdlog::get("hooks")->error("failed to release barrier for func {}", func);
     ::SetLastError(lastError);
     return nullptr;
   }
 
-  LPVOID res              = (*m_ThreadGuards)[func];
-  (*m_ThreadGuards)[func] = nullptr;
+  LPVOID res   = iter->second;
+  iter->second = nullptr;
 
   ::SetLastError(lastError);
   return res;

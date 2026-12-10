@@ -126,6 +126,13 @@ public:
   ///
   void forceUnlockBarrier();
 
+  ///
+  /// \brief frees the barrier state of the calling thread; call it from DllMain on
+  /// DLL_THREAD_DETACH. Hooks the thread still goes through afterwards (other modules
+  /// tearing down their own thread state) run the original function
+  ///
+  static void threadDetach();
+
 private:
   struct BufferList
   {
@@ -207,7 +214,22 @@ private:
   BufferMap m_Buffers;
 
   typedef std::map<void*, void*> TThreadMap;
-  boost::thread_specific_ptr<TThreadMap> m_ThreadGuards;
+
+  // barrier state of each thread, a plain pointer in implicit TLS (nothing runs at
+  // thread exit but threadDetach). It was a boost::thread_specific_ptr: Boost closes
+  // its thread data's Event through the hooked NtClose while tearing that data down,
+  // the barrier then created the pointer again, and Boost allocated new thread data
+  // and a new Event that were never freed, one handle per thread that used a hook
+  static thread_local TThreadMap* s_ThreadGuards;
+
+  // value of s_ThreadGuards once threadDetach has run on the thread
+  static TThreadMap* threadGone()
+  {
+    return reinterpret_cast<TThreadMap*>(static_cast<uintptr_t>(1));
+  }
+
+  // the calling thread's map, created on first use; nullptr once the thread detached
+  static TThreadMap* threadGuards();
 
   LPVOID m_BarrierAddr;
   LPVOID m_ReleaseAddr;
