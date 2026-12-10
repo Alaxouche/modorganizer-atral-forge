@@ -2751,8 +2751,17 @@ void DownloadManager::finishDownload(DownloadID id)
     QString newName = getFileNameFromNetworkReply(reply);
     QString oldName = QFileInfo(info->m_Output).fileName();
 
-    if (!newName.isEmpty() && (oldName.isEmpty())) {
-      info->setName(getDownloadFileName(newName), true);
+    // a download from an url without a file name (a redirect, for example) was
+    // called "unknown" when it started; the url it ended on usually has the name
+    const bool unnamed =
+        info->m_FileName == "unknown" || info->m_FileName.endsWith("_unknown");
+    if (newName.isEmpty() && unnamed) {
+      newName = MOBase::sanitizeFileName(
+          QUrl::fromPercentEncoding(QFileInfo(reply->url().path()).fileName().toUtf8()));
+    }
+
+    if (!newName.isEmpty() && (oldName.isEmpty() || unnamed)) {
+      info->setName(getDownloadFileName(newName, unnamed), true);
     } else {
       info->setName(m_OutputDirectory + "/" + info->m_FileName,
                     true);  // don't rename but remove the ".unfinished" extension
