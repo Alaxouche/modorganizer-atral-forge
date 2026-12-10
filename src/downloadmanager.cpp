@@ -257,6 +257,19 @@ DownloadManager::DownloadManager(NexusInterface* nexusInterface, QObject* parent
   m_OrganizerCore = dynamic_cast<OrganizerCore*>(parent);
   connect(&m_DirWatcher, SIGNAL(directoryChanged(QString)), this,
           SLOT(directoryChanged(QString)));
+
+  // debounce from ModOrganizer2/modorganizer#2406
+  m_DirRefreshTimer.setSingleShot(true);
+  m_DirRefreshTimer.setInterval(1000);
+  connect(&m_DirRefreshTimer, &QTimer::timeout, this, [this] {
+    if (DownloadManager::m_DirWatcherDisabler == 0) {
+      refreshList();
+    } else {
+      // MO2 itself is writing to the folder right now, look again once it is done
+      m_DirRefreshTimer.start();
+    }
+  });
+
   m_TimeoutTimer.setSingleShot(false);
   // connect(&m_TimeoutTimer, SIGNAL(timeout()), this, SLOT(checkDownloadTimeout()));
   m_TimeoutTimer.start(5 * 1000);
@@ -2738,7 +2751,7 @@ void DownloadManager::metaDataChanged()
 void DownloadManager::directoryChanged(const QString&)
 {
   if (DownloadManager::m_DirWatcherDisabler == 0)
-    refreshList();
+    m_DirRefreshTimer.start();
 }
 
 void DownloadManager::managedGameChanged(MOBase::IPluginGame const* managedGame)

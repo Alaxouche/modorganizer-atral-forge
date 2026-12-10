@@ -708,6 +708,10 @@ private:
 
   QFileSystemWatcher m_DirWatcher;
 
+  // a tool writing many files to the downloads folder fires the watcher for each
+  // one; the list is refreshed once things are quiet for a moment
+  QTimer m_DirRefreshTimer;
+
   SignalDownloadCallback m_DownloadComplete;
   SignalDownloadCallback m_DownloadPaused;
   SignalDownloadCallback m_DownloadFailed;
