@@ -22,6 +22,7 @@
 #include "dirlisting.h"
 #include "file_information_utils.h"
 #include "missing.h"
+#include "shortnames.h"
 #include "sharedids.h"
 
 namespace ulog = usvfs::log;
@@ -189,7 +190,15 @@ RedirectionInfo applyReroute(const usvfs::HookContext::ConstPtr& context,
 
   if (callContext.active()) {
     // see if the file exists in the redirection tree
-    LPCWSTR widePath       = static_cast<LPCWSTR>(result.path) + 4;
+    LPCWSTR widePath = static_cast<LPCWSTR>(result.path) + 4;
+    // a path through an 8.3 alias is looked up by its long names
+    std::wstring longPath;
+    if (wcschr(widePath, L'~') != nullptr) {
+      longPath = widePath;
+      if (usvfs::shortnames::expand(longPath)) {
+        widePath = longPath.c_str();
+      }
+    }
     std::string lookupPath = ush::string_cast<std::string>(widePath, ush::CodePage::UTF8);
     auto node = usvfs::RerouteW::isPlainDrivePath(widePath)
                     ? context->redirectionTable()->findNodeUtf8(lookupPath)

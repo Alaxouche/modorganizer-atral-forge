@@ -2,6 +2,7 @@
 
 #include "hookcallcontext.h"
 #include "hookcontext.h"
+#include "hooks/shortnames.h"
 #include "stringcast.h"
 
 namespace usvfs
@@ -535,11 +536,14 @@ public:
       if (shared::startswith(inPath, LR"(\\?\)") || shared::startswith(inPath, LR"(\??\)")) {
         raw.remove_prefix(4);
       }
-      const bool plain = isPlainDrivePath(raw);
+      bool plain = isPlainDrivePath(raw);
       if (plain) {
         result.m_RealPath.assign(raw);
       } else {
         result.m_RealPath = canonizePath(absolutePath(inPath)).wstring();
+      }
+      if (shortnames::expand(result.m_RealPath)) {
+        plain = isPlainDrivePath(result.m_RealPath);
       }
 
       result.m_Buffer = k32DeleteTracker.lookup(result.m_RealPath);
@@ -594,8 +598,11 @@ public:
     RerouteW result;
 
     if (interestingPath(inPath) && callContext.active()) {
-      const auto& lookupPath = canonizePath(absolutePath(inPath));
-      result.m_RealPath      = lookupPath.wstring();
+      fs::path lookupPath = canonizePath(absolutePath(inPath));
+      result.m_RealPath   = lookupPath.wstring();
+      if (shortnames::expand(result.m_RealPath)) {
+        lookupPath = result.m_RealPath;
+      }
 
       result.m_Buffer = k32DeleteTracker.lookup(result.m_RealPath);
       bool found      = !result.m_Buffer.empty();

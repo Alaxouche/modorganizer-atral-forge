@@ -1,4 +1,5 @@
 #include "dirlisting.h"
+#include "shortnames.h"
 
 #include <algorithm>
 #include <atomic>
@@ -539,7 +540,9 @@ namespace
     if (ush::startswith(p, LR"(\\?\)") || ush::startswith(p, LR"(\??\)")) {
       p += 4;
     }
-    return p;
+    std::wstring path = p;
+    usvfs::shortnames::expand(path);
+    return path;
   }
 
   std::string treePattern(PUNICODE_STRING fileName)

@@ -81,15 +81,13 @@ struct FileInformationClassUtilsImpl
 
       if constexpr (HasFieldShortName<FileInformationClass>()) {
         if (info->ShortNameLength > 0) {
-          if (usvfs::runningUnderWine()) {
-            // making an 8.3 name up is slow under Wine, and listings without one are
-            // what file systems give for files that have none
-            info->ShortNameLength = 0;
-            memset(info->ShortName, 0, sizeof(info->ShortName));
-          } else {
-            info->ShortNameLength = static_cast<CCHAR>(
-                GetShortPathNameW(fileName.c_str(), info->ShortName, 8));
-          }
+          // The 8.3 name read is the alias of the source entry, which the renamed one
+          // does not have. GetShortPathNameW on the bare name looked it up relative to
+          // the current directory, with a buffer too small for some aliases, and is
+          // slow under Wine. Listings without one are what file systems give for files
+          // that have none, as the listing engine does for every virtual entry.
+          info->ShortNameLength = 0;
+          memset(info->ShortName, 0, sizeof(info->ShortName));
         }
       }
     }
