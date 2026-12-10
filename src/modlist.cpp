@@ -79,6 +79,9 @@ ModList::~ModList()
 
 void ModList::setProfile(Profile* profile)
 {
+  if (profile != m_Profile) {
+    m_UndoMoves.clear();
+  }
   m_Profile = profile;
 }
 
@@ -669,6 +672,8 @@ void ModList::changeModPriority(std::vector<int> sourceIndices, int newPriority)
   if (m_Profile == nullptr)
     return;
 
+  rememberPriorities(sourceIndices);
+
   emit layoutAboutToBeChanged();
 
   // sort the moving mods by ascending priorities
@@ -727,12 +732,83 @@ void ModList::changeModPriority(int sourceIndex, int newPriority)
 {
   if (m_Profile == nullptr)
     return;
+  rememberPriorities({sourceIndex});
   emit layoutAboutToBeChanged();
 
   m_Profile->setModPriority(sourceIndex, newPriority);
 
   emit layoutChanged();
   emit modPrioritiesChanged({index(sourceIndex, 0)});
+}
+
+void ModList::rememberPriorities(const std::vector<int>& indices)
+{
+  if (m_Profile == nullptr || indices.empty()) {
+    return;
+  }
+
+  std::vector<std::pair<QString, int>> before;
+  for (const int index : indices) {
+    before.emplace_back(ModInfo::getByIndex(index)->name(),
+                        m_Profile->getModPriority(index));
+  }
+  m_UndoMoves.push_back(std::move(before));
+
+  constexpr std::size_t kept = 50;
+  if (m_UndoMoves.size() > kept) {
+    m_UndoMoves.pop_front();
+  }
+}
+
+bool ModList::undoMove()
+{
+  if (m_Profile == nullptr || m_UndoMoves.empty()) {
+    return false;
+  }
+
+  std::vector<std::pair<QString, int>> before = std::move(m_UndoMoves.back());
+  m_UndoMoves.pop_back();
+
+  std::vector<std::pair<unsigned int, int>> mods;
+  for (const auto& [name, priority] : before) {
+    const unsigned int index = ModInfo::getIndex(name);
+    if (index != UINT_MAX) {
+      mods.emplace_back(index, priority);
+    }
+  }
+
+  // The other mods kept their order through the move. With the moved ones at the
+  // bottom first, each one put back at its old priority, from the lowest up, lands
+  // where it was: what is above it is then what was above it before.
+  std::sort(mods.begin(), mods.end(), [](const auto& lhs, const auto& rhs) {
+    return lhs.second < rhs.second;
+  });
+
+  emit layoutAboutToBeChanged();
+
+  std::vector<int> oldPriorities;
+  for (const auto& [index, priority] : mods) {
+    oldPriorities.push_back(m_Profile->getModPriority(index));
+  }
+  for (const auto& [index, priority] : mods) {
+    int bottom = std::numeric_limits<int>::max();
+    m_Profile->setModPriority(index, bottom);
+  }
+  QModelIndexList indices;
+  for (std::size_t i = 0; i < mods.size(); ++i) {
+    const auto& [index, priority] = mods[i];
+    int newPriority = priority;
+    m_Profile->setModPriority(index, newPriority);
+    const int now = m_Profile->getModPriority(index);
+    if (now != oldPriorities[i]) {
+      m_ModMoved(ModInfo::getByIndex(index)->name(), oldPriorities[i], now);
+    }
+    indices.append(this->index(index, 0, QModelIndex()));
+  }
+
+  emit layoutChanged();
+  emit modPrioritiesChanged(indices);
+  return true;
 }
 
 void ModList::setPluginContainer(PluginContainer* pluginContianer)
@@ -1411,6 +1487,8 @@ void ModList::shiftModsPriority(const QModelIndexList& indices, int offset)
     bool cmp = m_Profile->getModPriority(lhs) < m_Profile->getModPriority(rhs);
     return offset > 0 ? !cmp : cmp;
   });
+
+  rememberPriorities(allIndex);
 
   emit layoutAboutToBeChanged();
 

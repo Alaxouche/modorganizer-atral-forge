@@ -37,7 +37,9 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <boost/signals2.hpp>
 #endif
 #include <QVector>
+#include <deque>
 #include <set>
+#include <utility>
 #include <vector>
 
 class QSortFilterProxyModel;
@@ -139,6 +141,11 @@ public:
 
   void changeModPriority(int sourceIndex, int newPriority);
   void changeModPriority(std::vector<int> sourceIndices, int newPriority);
+
+  // puts the mods of the last move made in the list back where they were before it;
+  // false when no move is left to undo
+  bool undoMove();
+  bool canUndoMove() const { return !m_UndoMoves.empty(); }
 
   void setPluginContainer(PluginContainer* pluginContainer);
 
@@ -376,6 +383,9 @@ private:
   //
   int dropPriority(int row, const QModelIndex& parent) const;
 
+  // notes the priorities of these mods before a move made in the list, for undoMove()
+  void rememberPriorities(const std::vector<int>& indices);
+
 private:
   struct TModInfo
   {
@@ -419,6 +429,10 @@ private:
   QElapsedTimer m_LastCheck;
 
   PluginContainer* m_PluginContainer;
+
+  // for each move made in the list, the latest last: the moved mods and their
+  // priorities before it; cleared when the profile changes
+  std::deque<std::vector<std::pair<QString, int>>> m_UndoMoves;
 };
 
 #endif  // MODLIST_H

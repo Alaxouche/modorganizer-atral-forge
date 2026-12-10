@@ -1490,6 +1490,15 @@ void ModListView::mouseReleaseEvent(QMouseEvent* event)
 
 bool ModListView::event(QEvent* event)
 {
+  // ctrl+z: undo the last move, with or without a selection
+  if (event->type() == QEvent::KeyPress && m_core->currentProfile()) {
+    const QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+    if (keyEvent->modifiers() == Qt::ControlModifier && keyEvent->key() == Qt::Key_Z) {
+      m_core->modList()->undoMove();
+      return true;
+    }
+  }
+
   if (event->type() == QEvent::KeyPress && m_core->currentProfile() &&
       selectionModel()->hasSelection()) {
     QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
