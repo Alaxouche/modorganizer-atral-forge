@@ -114,8 +114,14 @@ QVariant DownloadList::data(const QModelIndex& index, int role) const
   bool pendingDownload = index.row() >= m_manager.numTotalDownloads();
   if (role == Qt::DisplayRole) {
     if (pendingDownload) {
+      // the view can ask for a row of a pending download that just started, which
+      // threw (from ModOrganizer2/modorganizer#2406)
+      const int pendingIndex = index.row() - m_manager.numTotalDownloads();
+      if (pendingIndex >= m_manager.numPendingDownloads()) {
+        return QVariant();
+      }
       const DownloadManager::PendingDownload pending =
-          m_manager.getPendingDownload(index.row() - m_manager.numTotalDownloads());
+          m_manager.getPendingDownload(pendingIndex);
       switch (index.column()) {
       case COL_NAME:
         return tr("< game %1 mod %2 file %3 >")

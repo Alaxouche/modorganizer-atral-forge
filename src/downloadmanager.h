@@ -32,6 +32,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QSettings>
 #include <QStringList>
 #include <QTime>
+#include <QTimer>
 #include <QUrl>
 #include <QVector>
 #include <boost/accumulators/accumulators.hpp>
@@ -883,6 +884,10 @@ private:
 
   // nesting depth of active ModelResetGuard scopes; see its docs
   int m_modelResetDepth = 0;
+
+  // a tool writing many files to the downloads folder fires the watcher for each
+  // one; the list is refreshed once things are quiet for a moment
+  QTimer m_DirRefreshTimer;
 
   SignalDownloadCallback m_DownloadComplete;
   SignalDownloadCallback m_DownloadPaused;

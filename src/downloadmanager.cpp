@@ -318,8 +318,22 @@ DownloadManager::DownloadManager(NexusInterface* nexusInterface, QObject* parent
       m_ParentWidget(nullptr)
 {
   m_OrganizerCore = dynamic_cast<OrganizerCore*>(parent);
-  connect(&m_DirWatcher, &DirWatcherManager::directoryChanged, this,
-          &DownloadManager::refreshList);
+  // a tool writing many files to the downloads folder fires the watcher for each
+  // one; refresh once things are quiet for a moment (from
+  // ModOrganizer2/modorganizer#2406)
+  m_DirRefreshTimer.setSingleShot(true);
+  m_DirRefreshTimer.setInterval(1000);
+  connect(&m_DirRefreshTimer, &QTimer::timeout, this, [this] {
+    if (m_DirWatcher.isSuspended()) {
+      // MO2 itself is writing to the folder right now, look again later
+      m_DirRefreshTimer.start();
+    } else {
+      refreshList();
+    }
+  });
+  connect(&m_DirWatcher, &DirWatcherManager::directoryChanged, this, [this] {
+    m_DirRefreshTimer.start();
+  });
 }
 
 DownloadManager::~DownloadManager()
