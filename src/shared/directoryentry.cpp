@@ -168,6 +168,18 @@ void DirectoryEntry::addFromAllBSAs(const std::wstring& originName,
                                     const std::vector<std::wstring>& loadOrder,
                                     DirectoryStats& stats)
 {
+  if (archives.empty()) {
+    return;
+  }
+
+  // the lower case plugin stems are the same for every archive, computed once (from
+  // ModOrganizer2/modorganizer#2417)
+  std::vector<std::wstring> pluginStemsLc;
+  pluginStemsLc.reserve(loadOrder.size());
+  for (const auto& plugin : loadOrder) {
+    pluginStemsLc.push_back(ToLowerCopy(std::filesystem::path(plugin).stem().native()));
+  }
+
   for (const auto& archive : archives) {
     const std::filesystem::path archivePath(archive);
     const auto filename = archivePath.filename().native();
@@ -180,15 +192,15 @@ void DirectoryEntry::addFromAllBSAs(const std::wstring& originName,
 
     int order = -1;
 
-    for (auto plugin : loadOrder) {
-      const auto pluginNameLc =
-          ToLowerCopy(std::filesystem::path(plugin).stem().native());
+    for (std::size_t i = 0; i < pluginStemsLc.size(); ++i) {
+      const std::wstring& pluginNameLc = pluginStemsLc[i];
 
-      if (filenameLc.starts_with(pluginNameLc + L" - ") ||
-          filenameLc.starts_with(pluginNameLc + L".")) {
-        auto itor = std::find(loadOrder.begin(), loadOrder.end(), plugin);
-        if (itor != loadOrder.end()) {
-          order = std::distance(loadOrder.begin(), itor);
+      if (filenameLc.starts_with(pluginNameLc)) {
+        std::wstring_view rest(filenameLc);
+        rest.remove_prefix(pluginNameLc.size());
+
+        if (rest.starts_with(L" - ") || (!rest.empty() && rest.front() == L'.')) {
+          order = static_cast<int>(i);
         }
       }
     }
