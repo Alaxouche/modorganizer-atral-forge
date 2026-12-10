@@ -2645,7 +2645,13 @@ void MainWindow::saveArchiveList()
         }
       }
     }
-    archiveFile->commit();
+    // QSaveFile keeps the old file when the write fails; say so instead of failing
+    // silently (a full disk)
+    if (!archiveFile->commit()) {
+      log::error("failed to write {}: {}",
+                 m_OrganizerCore.currentProfile()->getArchivesFileName(),
+                 archiveFile->errorString());
+    }
   } else {
     log::debug("archive list not initialised");
   }

@@ -847,7 +847,12 @@ void PluginList::writeLockedOrder(const QString& fileName) const
   for (auto iter = m_LockedOrder.begin(); iter != m_LockedOrder.end(); ++iter) {
     file->write(QString("%1|%2\r\n").arg(iter->first).arg(iter->second).toUtf8());
   }
-  file->commit();
+
+  // QSaveFile keeps the old file when the write fails; say so instead of failing
+  // silently (a full disk)
+  if (!file->commit()) {
+    log::error("failed to write {}: {}", fileName, file->errorString());
+  }
 }
 
 void PluginList::saveTo(const QString& lockedOrderFileName) const
