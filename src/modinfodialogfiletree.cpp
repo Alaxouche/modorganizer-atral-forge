@@ -75,6 +75,15 @@ FileTreeTab::FileTreeTab(ModInfoDialogTabContext cx)
   connect(ui->filetree, &QTreeView::activated, [&](auto&&) {
     onActivated();
   });
+
+  // a rename in the tree changes the mod's files like hiding does, so conflicts and
+  // the other tabs are updated (from ModOrganizer2/modorganizer#2454)
+  connect(m_fs, &QFileSystemModel::fileRenamed, this,
+          [this](const QString&, const QString&, const QString&) {
+            if (origin()) {
+              emitOriginModified();
+            }
+          });
 }
 
 void FileTreeTab::clear()
@@ -276,6 +285,10 @@ void FileTreeTab::onDelete()
 
   for (const auto& index : rows) {
     deleteFile(index);
+  }
+
+  if (origin()) {
+    emitOriginModified();
   }
 }
 
