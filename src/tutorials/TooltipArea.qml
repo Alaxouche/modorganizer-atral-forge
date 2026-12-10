@@ -36,7 +36,8 @@ Rectangle {
       tooltip.text = tooltipText
     }
 
-    onPressed: {
+    // the injected 'mouse' parameter is deprecated in Qt 6 and logs a warning
+    onPressed: function(mouse) {
       wasLocked = tutToplevel.backgroundEnabled()
       if (wasLocked && clickable) {
         tutorialControl.simulateClick(mouseX + parent.x, mouseY + parent.y)
