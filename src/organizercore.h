@@ -327,6 +327,10 @@ public:
   waitForAllUSVFSProcesses(UILocker::Reasons reason = UILocker::PreventExit);
 
   void refreshESPList(bool force = false);
+
+  // the plugin list files were replaced on disk and are about to be reread: a save
+  // still queued behind a running refresh would write the old list over them
+  void discardQueuedPluginListSaves();
   void refreshBSAList();
 
   void refreshDirectoryStructure();

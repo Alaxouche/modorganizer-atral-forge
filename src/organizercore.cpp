@@ -1389,6 +1389,11 @@ void OrganizerCore::refresh(bool saveChanges)
   emit refreshTriggered();
 }
 
+void OrganizerCore::discardQueuedPluginListSaves()
+{
+  ++m_PluginListRereads;
+}
+
 void OrganizerCore::refreshESPList(bool force)
 {
   onNextRefresh(
@@ -2147,7 +2152,12 @@ bool OrganizerCore::saveCurrentLists()
 void OrganizerCore::savePluginList()
 {
   onNextRefresh(
-      [this]() {
+      [this, rereads = m_PluginListRereads]() {
+        if (rereads != m_PluginListRereads) {
+          log::debug("skipping a plugin list save queued before the files were reread");
+          return;
+        }
+
         m_PluginList.saveTo(m_CurrentProfile->getLockedOrderFileName());
         m_PluginList.saveLoadOrder(*m_DirectoryStructure);
 
