@@ -22,6 +22,19 @@ Most of this branch is ported from the 2.5.2 branch.
 - The official usvfs works. Two launch optimizations use functions that the official usvfs does not have (`usvfsVirtualLinkDirectoryListing` and `usvfsVirtualLinkReserve`). MO2 looks them up at run time and, when they are missing, builds the VFS the official way.
 - New settings are stored in `ModOrganizer.ini` under `[Settings]`: `install_mod_name` and `window_icon`.
 
+## Benchmark
+
+The full benchmark of 2026-12-10 (official 2.5.2 and usvfs 0.5.6.1 against Atral Forge and usvfs forge.13, on a copy of a 3,929-mod Skyrim list) is in the [README of the 2.5.2 branch](https://github.com/Alaxouche/modorganizer-atral-forge/tree/atral-forge-2.5.2#benchmark). It was run with the 2.5.2 line, which has every change of this branch and more. The main results:
+
+| Step | Official 2.5.2 | Atral Forge 2.5.2 |
+|---|---|---|
+| Startup: first refresh done | 9.2 s | 3.3 s |
+| Forced refresh (F5) | 7.2 s | 1.3 s |
+| Launch, VFS built: click to process start | 7.9 s | 3.8 s |
+| Launch, nothing changed: click to process start | 6.5 s | 0.27 s |
+| List all of `Data` through the VFS | 27.1 s | 4.2 s |
+| Whole scenario | 212 s | 90 s |
+
 ## Changes
 
 Times are from the 3,600 mod list on the 2.5.2 branch, where these changes were first made and measured.
