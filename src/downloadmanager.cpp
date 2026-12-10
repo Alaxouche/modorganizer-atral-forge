@@ -1532,7 +1532,8 @@ void DownloadManager::openFile(int index)
 
   QDir path = QDir(m_OutputDirectory);
   if (path.exists(getFileName(index))) {
-    shell::Open(getFilePath(index));
+    // native separators: a UNC path with forward slashes does not open
+    shell::Open(QDir::toNativeSeparators(getFilePath(index)));
     return;
   }
 
@@ -1552,7 +1553,7 @@ void DownloadManager::openMetaFile(int index)
   const auto metaPath = filePath + ".meta";
 
   if (path.exists(metaPath)) {
-    shell::Open(metaPath);
+    shell::Open(QDir::toNativeSeparators(metaPath));
     return;
   } else {
     DirWatcherManager::Guard dirWatcherGuard = m_DirWatcher.scopedGuard();
@@ -1561,7 +1562,7 @@ void DownloadManager::openMetaFile(int index)
   }
 
   if (path.exists(metaPath)) {
-    shell::Open(metaPath);
+    shell::Open(QDir::toNativeSeparators(metaPath));
     return;
   }
 
