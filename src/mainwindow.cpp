@@ -3637,9 +3637,9 @@ void MainWindow::nxmGameInfoAvailable(QString gameName, QVariant, QVariant resul
 void MainWindow::nxmRequestFailed(QString gameName, int modID, int, QVariant, int,
                                   int errorCode, const QString& errorString)
 {
+  // a 503 is temporary, it doesn't tell that the mod is gone
   if (errorCode == QNetworkReply::ContentAccessDenied ||
-      errorCode == QNetworkReply::ContentNotFoundError ||
-      errorCode == QNetworkReply::ServiceUnavailableError) {
+      errorCode == QNetworkReply::ContentNotFoundError) {
 
     // update last checked timestamp on orphaned mods as well to avoid repeating
     // requests
@@ -3661,7 +3661,8 @@ void MainWindow::nxmRequestFailed(QString gameName, int modID, int, QVariant, in
       for (auto mod : orphanedMods) {
         mod->setLastNexusUpdate(QDateTime::currentDateTimeUtc());
         mod->setLastNexusQuery(QDateTime::currentDateTimeUtc());
-        mod->setNexusID(-1);
+        // the id is kept: a hidden or deleted mod may come back, and the id is the
+        // only link to its page
       }
     }
   } else {
