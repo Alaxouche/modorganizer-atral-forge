@@ -46,7 +46,7 @@ Times are from the 3,600 mod list unless stated otherwise.
 
 ### Launching a program
 
-- **VFS reuse.** MO2 keeps the mapping the VFS was built from and the write time of every folder in it. When nothing changed, the VFS of the last launch is reused. When only the overwrite folder and the mappings after it gained files, as after a game, only those are linked again. Anything else rebuilds as before. The log says why a launch rebuilds.
+- **VFS reuse.** MO2 keeps the mapping the VFS was built from and the write time of every folder in it. When nothing changed, the VFS of the last launch is reused. When only the overwrite folder and the mappings after it gained files, as after a game, only those are linked again. Anything else rebuilds as before. The log says why a launch rebuilds. The folder times are checked on the refresh threads: 370 ms to 150 ms for 50,000 folders.
 - **VFS from the walk.** The walk that records the folder times also lists the files, and gives these listings to usvfs (`usvfsVirtualLinkDirectoryListing`) instead of letting usvfs read every mod folder again. The walk runs on up to 8 threads. VFS build: 11.7-12.1 s to 7.9-8.3 s.
 - **VFS tree size.** usvfs keeps the tree in shared memory that starts at 4 MiB and is doubled, with a full copy of the tree, each time it is full: six times for 400,000 entries. MO2 now sizes it once before linking, from the file counts of the directory structure (`usvfsVirtualLinkReserve`). VFS build: 5.4-5.9 s to 3.6-3.9 s on the benchmark copy.
 - **INI tweaks.** `initweaks.ini` is rebuilt at every launch, and each mod's `meta.ini` was parsed again for its tweaks (2 to 5 s per launch). The tweaks now come from the `meta.ini` cache.
@@ -62,6 +62,7 @@ Times are from the 3,600 mod list unless stated otherwise.
 ### Memory
 
 - **Directory structure.** Archive names are stored once per archive instead of once per file. File entries share a pool of 64 mutexes instead of one each. The file lookup of a directory refers to the names its map holds instead of a second copy. About 80 MB less private memory (800 MB to 720 MB). The virtual tree is unchanged.
+- **Folder reading buffers.** Each thread that reads mod folders kept a 1 MiB buffer per level of depth for as long as MO2 runs, about 100 MB for ten threads. The buffers are 64 KiB; a folder that does not fit is read in more calls. The live heap after a refresh of a 310,000-file setup goes from about 490-550 MB to 380-390 MB.
 
 ### Several Mod Organizer installations
 
@@ -74,11 +75,13 @@ Times are from the 3,600 mod list unless stated otherwise.
 - **Bugs column.** The count of open bug reports of each mod, read from the Nexus pages in a hidden browser page. It is checked on request for the selected mods, or in the background when turned on. A dash means bug reports are disabled or private.
 - **Bug reports link.** "Open Bug Reports on Nexus" next to "Visit on Nexus".
 - **Removing mods.** Delete, or Remove in the context menu, sends the mods to the Recycle Bin without a confirmation. Holding Shift deletes them permanently, as in the Windows Explorer.
+- **Undo moves.** Ctrl+Z, or "Undo last move" in the context menu, puts the mods of the last move made in the list (drag and drop, send to, Ctrl+Up/Down) back where they were, up to 50 moves back. Moves made by plugins are not undone; changing profile clears the moves.
 
 ### Downloads
 
 - **Permanent deletion.** Removing downloads asks whether to use the Recycle Bin (the default) or delete them permanently, which is much faster for large files.
-- **Several downloads at once.** With several downloads selected, the context menu deletes, hides, un-hides or installs all of them, in one shell operation and one refresh. Delete deletes them.
+- **Several downloads at once.** With several downloads selected, the context menu deletes, hides, un-hides or installs all of them, in one shell operation and one refresh. Delete deletes them. "Query Info for N Selected" queries Nexus for those whose info is incomplete.
+- **Pause and resume all.** All Downloads > "Pause N Downloads" and "Resume N Paused Downloads", shown when some downloads are running or paused.
 - **Status chips.** Buttons with counts filter the list by status. "Old versions" lists the downloads of a Nexus file whose newer file is also downloaded.
 - **Other additions.** A summary line, "Show in Mod List", and a context menu grouped by purpose.
 - **Mark unused downloads.** Downloads > "Mark Unused Downloads as Uninstalled..." finds the downloads marked installed that no mod comes from. Each candidate archive is listed (not extracted) and kept when one of its files is installed in a mod, in the Mod Organizer folder or in the game folder. The rest is marked uninstalled after confirmation, so "Delete Uninstalled Downloads" can remove it.
