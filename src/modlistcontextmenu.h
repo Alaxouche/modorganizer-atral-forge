@@ -70,6 +70,11 @@ private:
   // populate the categories
   //
   void populate(const CategoryFactory* categories, ModInfo::Ptr mod);
+
+  // whether the user picked a category since the menu was shown; closing the menu
+  // without a pick must not apply the category checked for the first mod to the
+  // whole selection
+  bool m_Picked = false;
 };
 
 class ModListContextMenu : public QMenu
