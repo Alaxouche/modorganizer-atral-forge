@@ -250,6 +250,14 @@ public:
   ~OrganizerCore();
 
   void setUserInterface(IUserInterface* ui);
+
+  // called on the UI thread before the plugin list is rebuilt; the main window waits
+  // there for a check of the diagnose plugins running on a pool thread, which reads the
+  // plugin list
+  void setBeforePluginListRefresh(std::function<void()> f)
+  {
+    m_BeforePluginListRefresh = std::move(f);
+  }
   void connectPlugins(PluginContainer* container);
 
   void setManagedGame(MOBase::IPluginGame* game);
@@ -596,7 +604,12 @@ private:
   // changed in between.
   bool m_InRefreshCallbacks = false;
   std::optional<QString> m_FreshPluginListFiles;
+  std::function<void()> m_BeforePluginListRefresh;
   QString pluginListFilesState() const;
+
+  // increased by discardQueuedPluginListSaves(); a plugin list save queued behind a
+  // running refresh before that is skipped
+  unsigned int m_PluginListRereads = 0;
 
   MOBase::DelayedFileWriter m_PluginListsWriter;
   UsvfsConnector m_USVFS;

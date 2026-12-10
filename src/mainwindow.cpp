@@ -111,6 +111,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFIleIconProvider>
 #include <QFileDialog>
@@ -148,6 +149,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include <QSizePolicy>
 #include <QSystemTrayIcon>
 #include <QTime>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QToolTip>
@@ -499,6 +501,9 @@ MainWindow::MainWindow(Settings& settings, OrganizerCore& organizerCore,
     }
   });
 
+  m_OrganizerCore.setBeforePluginListRefresh([this] {
+    waitForProblemsCheck();
+  });
   connect(m_OrganizerCore.modList(), &ModList::showMessage, [=](auto&& message) {
     showMessage(message);
   });
@@ -641,6 +646,7 @@ MainWindow::~MainWindow()
   try {
     cleanup();
 
+    m_OrganizerCore.setBeforePluginListRefresh({});
     m_OrganizerCore.setUserInterface(nullptr);
 
     if (m_IntegratedBrowser) {
@@ -1039,9 +1045,34 @@ bool MainWindow::errorReported(QString& logFile)
 
 QFuture<void> MainWindow::checkForProblemsAsync()
 {
-  return QtConcurrent::run([this]() {
+  m_ProblemsCheck = QtConcurrent::run([this]() {
     checkForProblemsImpl();
   });
+  return m_ProblemsCheck;
+}
+
+// The diagnose plugins run on a pool thread and read the plugin list, which a refresh
+// rebuilds on this thread: a check running then could read freed entries and crash
+// (PluginList::refresh, issue #1535). A refresh waits for it first. The wait is bounded
+// and processes no events: a check that needs this thread (a Python plugin waiting for
+// the interpreter lock held by a Python caller of the refresh) goes on as before.
+void MainWindow::waitForProblemsCheck()
+{
+  if (!m_ProblemsCheck.isRunning()) {
+    return;
+  }
+
+  QElapsedTimer timer;
+  timer.start();
+  while (m_ProblemsCheck.isRunning() && timer.elapsed() < 3000) {
+    QThread::msleep(2);
+  }
+
+  if (m_ProblemsCheck.isRunning()) {
+    log::debug("the check of the diagnose plugins still runs, refreshing anyway");
+  } else {
+    log::debug("waited {} ms for the check of the diagnose plugins", timer.elapsed());
+  }
 }
 
 void MainWindow::checkForProblemsImpl()

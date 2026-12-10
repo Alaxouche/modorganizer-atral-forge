@@ -325,6 +325,9 @@ private:
   std::atomic<std::size_t> m_NumberOfProblems;
   std::atomic<bool> m_ProblemsCheckRequired;
   std::mutex m_CheckForProblemsMutex;
+  // the last check started on a pool thread; see waitForProblemsCheck()
+  QFuture<void> m_ProblemsCheck;
+  void waitForProblemsCheck();
 
   QVersionNumber m_LastVersion;
 

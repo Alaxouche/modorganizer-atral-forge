@@ -1375,6 +1375,10 @@ void OrganizerCore::refreshESPList(bool force)
 
         m_CurrentProfile->writeModlist();
 
+        if (m_BeforePluginListRefresh) {
+          m_BeforePluginListRefresh();
+        }
+
         // clear list
         try {
           m_PluginList.refresh(m_CurrentProfile->name(), *m_DirectoryStructure,
