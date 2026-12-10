@@ -44,7 +44,8 @@ Times are from the 3,600 mod list on the 2.5.2 branch, where these changes were 
 
 ### Launching a program
 
-- **VFS reuse.** MO2 keeps the mapping the VFS was built from and the write time of every folder in it. When nothing changed, the VFS of the last launch is reused. When only the overwrite folder and the mappings after it gained files, as after a game, only those are linked again. Anything else rebuilds as before; the reason is logged at debug level.
+- **VFS reuse.** MO2 keeps the mapping the VFS was built from and the write time of every folder in it. When nothing changed, the VFS of the last launch is reused. When only the overwrite folder and the mappings after it gained files, as after a game, only those are linked again. Anything else rebuilds as before; the reason is logged at debug level. The folder times are checked on the refresh threads: 370 ms to 150 ms for 50,000 folders.
+- **Folder reading buffers.** Each thread that reads mod folders kept a 1 MiB buffer per level of depth for as long as MO2 runs, about 100 MB for ten threads. The buffers are 64 KiB; a folder that does not fit is read in more calls.
 - **VFS from the walk.** The walk that records the folder times also lists the files, and gives these listings to usvfs (`usvfsVirtualLinkDirectoryListing`) instead of letting usvfs read every mod folder again. The walk runs on up to 8 threads. VFS build: 11.7-12.1 s to 7.9-8.3 s.
 - **VFS tree size.** usvfs keeps the tree in shared memory that starts at 4 MiB and is doubled, with a full copy of the tree, each time it is full: six times for 400,000 entries. MO2 now sizes it once before linking, from the file counts of the directory structure (`usvfsVirtualLinkReserve`). The log line of the build says whether the tree was sized ahead.
 
@@ -59,6 +60,8 @@ Times are from the 3,600 mod list on the 2.5.2 branch, where these changes were 
 - **Proposed mod name.** Settings > General > "Name proposed when installing": the mod page title (the default), the file title, or both. The name of an installed mod that a download updates still wins.
 - **Window icon.** Settings > General > Window icon sets an `.ico`, `.png` or `.svg` file as the icon of every Mod Organizer window and its taskbar button, to tell installations apart. The file is copied into the instance folder as `window_icon.<ext>`.
 - **LOOT button.** Hidden when the game has no sort mechanism.
+- **Undo moves.** Ctrl+Z, or "Undo last move" in the context menu, puts the mods of the last move made in the list (drag and drop, send to, Ctrl+Up/Down) back where they were, up to 50 moves back. Moves made by plugins are not undone; changing profile clears the moves.
+- **Pause and resume all.** The download list's context menu has "Pause N Downloads" and "Resume N Paused Downloads", shown when some downloads are running or paused.
 
 ### Fixes
 
