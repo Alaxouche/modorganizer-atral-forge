@@ -1563,7 +1563,6 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
   }
 
   fs::path finalPath;
-  RerouteW reroute;
   fs::path originalPath;
 
   bool usedRewrite = false;
@@ -1605,34 +1604,21 @@ HANDLE WINAPI usvfs::hook_FindFirstFileExW(
   }
 
   if (!searched) {
+    // A \\?\ path is searched as it was given: Windows takes it literally (no length
+    // limit, names that end in a dot or a space), which the canonical form loses. The
+    // search of a virtual directory goes through the NtOpenFile and listing hooks
+    // either way.
+    const bool verbatim = ush::startswith(lpFileName, LR"(\\?\)");
     PRE_REALCALL
-    res = ::FindFirstFileExW(originalPath.c_str(), fInfoLevelId, lpFindFileData,
-                             fSearchOp, lpSearchFilter, dwAdditionalFlags);
+    res = ::FindFirstFileExW(verbatim ? lpFileName : originalPath.c_str(), fInfoLevelId,
+                             lpFindFileData, fSearchOp, lpSearchFilter,
+                             dwAdditionalFlags);
     POST_REALCALL
   }
 
-  if (!searched && res == INVALID_HANDLE_VALUE) {
-    fs::path searchPath   = originalPath.filename();
-    fs::path parentPath   = originalPath.parent_path();
-    std::wstring findPath = parentPath.wstring();
-    while (findPath.find(L"*?<>\"", 0, 1) != std::wstring::npos) {
-      searchPath = parentPath.filename() / searchPath;
-      parentPath = parentPath.parent_path();
-      findPath   = parentPath.wstring();
-    }
-    reroute = RerouteW::create(READ_CONTEXT(), callContext, parentPath.c_str());
-    if (reroute.wasRerouted()) {
-      finalPath = reroute.fileName();
-      finalPath /= searchPath.wstring();
-    }
-    if (!finalPath.empty()) {
-      PRE_REALCALL
-      usedRewrite = true;
-      res         = ::FindFirstFileExW(finalPath.c_str(), fInfoLevelId, lpFindFileData,
-                                       fSearchOp, lpSearchFilter, dwAdditionalFlags);
-      POST_REALCALL
-    }
-  }
+  // A failed search used to be made again in the directory the tree reroutes the
+  // parent to. The search above already lists the virtual directory through the hooks,
+  // so that second search found nothing more and doubled the cost of every miss.
 
   // The directory handle FindFirstFileExW opens for the search is noted with its path by
   // the NtOpenFile hook; the search handle it returns is no handle the listing hooks see.
