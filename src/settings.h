@@ -388,7 +388,9 @@ public:
 
   PathSettings(QSettings& settings);
 
-  QString base() const;
+  // a relative base_directory is relative to the instance folder, not to the working
+  // directory MO2 was started from; resolve=false returns the value as written
+  QString base(bool resolve = true) const;
   void setBase(const QString& path);
 
   QString downloads(bool resolve = true) const;
