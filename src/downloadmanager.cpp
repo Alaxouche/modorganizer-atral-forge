@@ -33,6 +33,7 @@ along with Mod Organizer.  If not, see <http://www.gnu.org/licenses/>.
 #include "utility.h"
 #include <nxmurl.h>
 #include <report.h>
+#include <scopeguard.h>
 #include <taskprogressmanager.h>
 #include <utility.h>
 
@@ -1323,6 +1324,10 @@ void DownloadManager::queryInfo(int index)
     return;
   }
 
+  // dialogs below run the event loop, the download list can change meanwhile; find
+  // the download again by id afterwards
+  const unsigned int downloadID = info->m_DownloadID;
+
   if (info->m_FileInfo->modID <= 0) {
     QString fileName = getFileName(index);
     QString ignore;
@@ -1335,8 +1340,9 @@ void DownloadManager::queryInfo(int index)
                                        std::numeric_limits<int>::max(), 1, &ok);
       // careful now: while the dialog was displayed, events were processed.
       // the download list might have changed and our info-ptr invalidated.
-      if (ok)
-        m_ActiveDownloads[index]->m_FileInfo->modID = modId;
+      info = downloadInfoByID(downloadID);
+      if (ok && info != nullptr)
+        info->m_FileInfo->modID = modId;
       return;
     }
   }
@@ -1353,12 +1359,24 @@ void DownloadManager::queryInfo(int index)
       for (auto choice : choices) {
         selection.addChoice(choice.first, choice.second, choice.first);
       }
-      if (selection.exec() == QDialog::Accepted) {
+      const bool accepted = selection.exec() == QDialog::Accepted;
+      info                = downloadInfoByID(downloadID);
+      if (info == nullptr) {
+        return;
+      }
+      if (accepted) {
         info->m_FileInfo->gameName = selection.getChoiceData().toString();
       } else {
         info->m_FileInfo->gameName = m_ManagedGame->gameShortName();
       }
     }
+  }
+  if (info->m_State < STATE_READY) {
+    // a query is already running
+    return;
+  }
+  if (info->m_State > STATE_READY) {
+    info->m_StateBeforeQuery = info->m_State;
   }
   info->m_ReQueried = true;
   setState(info, STATE_FETCHINGMODINFO);
@@ -1382,8 +1400,17 @@ void DownloadManager::queryInfoMd5(int index)
     return;
   }
 
-  info->m_GamesToQuery << m_ManagedGame->gameShortName();
-  info->m_GamesToQuery << m_ManagedGame->validShortNames();
+  if (m_HashingForQuery) {
+    // the progress dialog below runs the event loop, don't hash two files at once
+    return;
+  }
+  m_HashingForQuery = true;
+  ON_BLOCK_EXIT([this]() {
+    m_HashingForQuery = false;
+  });
+
+  // the download list can change while hashing, find the download again by id
+  const unsigned int downloadID = info->m_DownloadID;
 
   QFile downloadFile(info->m_FileName);
   if (!downloadFile.exists()) {
@@ -1421,6 +1448,18 @@ void DownloadManager::queryInfoMd5(int index)
   progress.close();
   downloadFile.close();
 
+  info = downloadInfoByID(downloadID);
+  if (info == nullptr || info->m_State < STATE_READY) {
+    // removed while hashing, or a query started meanwhile
+    return;
+  }
+
+  info->m_GamesToQuery << m_ManagedGame->gameShortName();
+  info->m_GamesToQuery << m_ManagedGame->validShortNames();
+
+  if (info->m_State > STATE_READY) {
+    info->m_StateBeforeQuery = info->m_State;
+  }
   info->m_Hash      = hash.result();
   info->m_ReQueried = true;
   setState(info, STATE_FETCHINGMODINFO_MD5);
@@ -1886,6 +1925,18 @@ void DownloadManager::setState(DownloadManager::DownloadInfo* info,
       break;
     }
   }
+
+  // a re-query ends with STATE_READY, keep the installed or uninstalled state the
+  // download had before the query instead of losing it
+  bool queryEnded = false;
+  if (state == STATE_READY && info->m_StateBeforeQuery > STATE_READY) {
+    state      = info->m_StateBeforeQuery;
+    queryEnded = true;
+  }
+  if (state >= STATE_READY) {
+    info->m_StateBeforeQuery = STATE_READY;
+  }
+
   info->m_State = state;
   switch (state) {
   case STATE_PAUSED: {
@@ -1921,6 +1972,13 @@ void DownloadManager::setState(DownloadManager::DownloadInfo* info,
   case STATE_READY: {
     createMetaFile(info);
     m_DownloadComplete(row);
+  } break;
+  case STATE_INSTALLED:
+  case STATE_UNINSTALLED: {
+    if (queryEnded) {
+      createMetaFile(info);
+      m_DownloadComplete(row);
+    }
   } break;
   default: /* NOP */
     break;
@@ -2471,8 +2529,18 @@ void DownloadManager::nxmRequestFailed(QString gameName, int modID, int fileID,
         setState(info, STATE_FETCHINGMODINFO_MD5);
         return;
       } else {
-        info->m_State = STATE_READY;
+        const unsigned int downloadID = info->m_DownloadID;
+        info->m_State                 = STATE_READY;
         queryInfo(index);
+
+        // queryInfo() can return without starting a query (dialog canceled), put
+        // back the installed or uninstalled state in that case
+        info = downloadInfoByID(downloadID);
+        if (info != nullptr && info->m_State == STATE_READY &&
+            info->m_StateBeforeQuery > STATE_READY) {
+          info->m_State            = info->m_StateBeforeQuery;
+          info->m_StateBeforeQuery = STATE_READY;
+        }
         emit update(index);
         return;
       }

@@ -136,6 +136,9 @@ private:
     int m_Tries;
     bool m_ReQueried;
 
+    // installed/uninstalled state to restore when a re-query ends with STATE_READY
+    DownloadState m_StateBeforeQuery = STATE_READY;
+
     quint32 m_TaskProgressId;
 
     MOBase::ModRepositoryFileInfo* m_FileInfo{nullptr};
@@ -720,6 +723,9 @@ private:
   std::map<QString, int> m_DownloadFails;
 
   bool m_ShowHidden;
+
+  // true while queryInfoMd5() hashes a file, the progress dialog runs the event loop
+  bool m_HashingForQuery = false;
 
   MOBase::IPluginGame const* m_ManagedGame;
 
