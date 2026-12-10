@@ -529,9 +529,12 @@ void usvfs::processExiting()
   }
 }
 
-bool processStillActive(DWORD pid)
+// the process runs and is the one registered: an ended process's id can be given to
+// another process, which has another creation time
+bool processStillActive(const usvfs::RegisteredProcess& entry)
 {
-  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  const DWORD pid = entry.pid;
+  HANDLE proc     = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
 
   if (proc == nullptr) {
     return false;
@@ -547,9 +550,21 @@ bool processStillActive(DWORD pid)
     spdlog::get("usvfs")->warn("failed to query exit code on process {}: {}", pid,
                                ::GetLastError());
     return false;
-  } else {
-    return exitCode == STILL_ACTIVE;
+  } else if (exitCode != STILL_ACTIVE) {
+    return false;
   }
+
+  if (entry.created != 0) {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetProcessTimes(proc, &created, &exited, &kernel, &user)) {
+      const uint64_t time =
+          (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+      if (time != entry.created) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 // A process that crashed or was killed never leaves the list itself: drop it once seen
@@ -576,18 +591,18 @@ BOOL WINAPI usvfsGetVFSProcessList(size_t* count, LPDWORD processIDs)
   if (context == nullptr) {
     *count = 0;
   } else {
-    std::vector<DWORD> pids = context->registeredProcesses();
+    const auto entries = context->registeredProcesses();
     std::vector<DWORD> ended;
     size_t realCount = 0;
-    for (DWORD pid : pids) {
-      if (processStillActive(pid)) {
+    for (const auto& entry : entries) {
+      if (processStillActive(entry)) {
         if ((realCount < *count) && (processIDs != nullptr)) {
-          processIDs[realCount] = pid;
+          processIDs[realCount] = entry.pid;
         }
 
         ++realCount;
       } else {
-        ended.push_back(pid);
+        ended.push_back(entry.pid);
       }
     }
     forgetEnded(ended);
@@ -610,17 +625,11 @@ BOOL WINAPI usvfsGetVFSProcessList2(size_t* count, DWORD** buffer)
     return TRUE;
   }
 
-  std::vector<DWORD> pids = context->registeredProcesses();
+  std::vector<DWORD> pids;
   std::vector<DWORD> ended;
-  auto last = std::remove_if(pids.begin(), pids.end(), [&](DWORD id) {
-    if (processStillActive(id)) {
-      return false;
-    }
-    ended.push_back(id);
-    return true;
-  });
-
-  pids.erase(last, pids.end());
+  for (const auto& entry : context->registeredProcesses()) {
+    (processStillActive(entry) ? pids : ended).push_back(entry.pid);
+  }
   forgetEnded(ended);
 
   if (pids.empty()) {

@@ -21,6 +21,22 @@ private:
   shared::StringT m_libraryPath;
 };
 
+// A process of the VFS: its id and its creation time (FILETIME as an integer, 0 when it
+// could not be read). The time tells the process from a later one given the same id.
+// Same layout in 32 and 64-bit processes, which share the list.
+struct RegisteredProcess
+{
+  DWORD pid;
+  DWORD reserved;
+  uint64_t created;
+
+  bool operator<(const RegisteredProcess& other) const { return pid < other.pid; }
+};
+static_assert(sizeof(RegisteredProcess) == 16);
+
+// creation time of a process, as stored in RegisteredProcess; 0 when it cannot be read
+DLLEXPORT uint64_t processCreationTime(DWORD pid);
+
 class DLLEXPORT SharedParameters
 {
 public:
@@ -47,7 +63,7 @@ public:
   std::size_t userCount();
 
   std::size_t registeredProcessCount() const;
-  std::vector<DWORD> registeredProcesses() const;
+  std::vector<RegisteredProcess> registeredProcesses() const;
   void registerProcess(DWORD pid);
   void unregisterProcess(DWORD pid);
   // removes processes known to have ended, without complaining about those already gone
@@ -72,7 +88,8 @@ public:
 private:
   using StringAllocatorT = shared::VoidAllocatorT::rebind<shared::StringT>::other;
 
-  using DWORDAllocatorT = shared::VoidAllocatorT::rebind<DWORD>::other;
+  using ProcessAllocatorT =
+      shared::VoidAllocatorT::rebind<RegisteredProcess>::other;
 
   using ForcedLibraryAllocatorT = shared::VoidAllocatorT::rebind<ForcedLibrary>::other;
 
@@ -80,8 +97,9 @@ private:
       boost::container::flat_set<shared::StringT, std::less<shared::StringT>,
                                  StringAllocatorT>;
 
-  using ProcessList =
-      boost::container::flat_set<DWORD, std::less<DWORD>, DWORDAllocatorT>;
+  using ProcessList = boost::container::flat_set<RegisteredProcess,
+                                                 std::less<RegisteredProcess>,
+                                                 ProcessAllocatorT>;
 
   using FileSuffixSkipList =
       boost::container::flat_set<shared::StringT, std::less<shared::StringT>,

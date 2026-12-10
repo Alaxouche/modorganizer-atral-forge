@@ -200,7 +200,7 @@ void HookContext::processExiting()
   m_Parameters->userDisconnected();
 }
 
-std::vector<DWORD> HookContext::registeredProcesses() const
+std::vector<RegisteredProcess> HookContext::registeredProcesses() const
 {
   return m_Parameters->registeredProcesses();
 }

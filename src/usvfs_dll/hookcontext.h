@@ -27,6 +27,7 @@ along with usvfs. If not, see <http://www.gnu.org/licenses/>.
 #include "tree_container.h"
 #include <directory_tree.h>
 #include <exceptionex.h>
+#include <sharedparameters.h>
 #include <usvfsparameters.h>
 #include <usvfsparametersprivate.h>
 #include <winapi.h>
@@ -119,7 +120,7 @@ public:
 
   void registerProcess(DWORD pid);
   void unregisterCurrentProcess();
-  std::vector<DWORD> registeredProcesses() const;
+  std::vector<RegisteredProcess> registeredProcesses() const;
   void forgetProcesses(const std::vector<DWORD>& pids);
 
   // the process is ending: leaves the process list and the users of the VFS now, as

@@ -5,6 +5,21 @@
 namespace usvfs
 {
 
+uint64_t processCreationTime(DWORD pid)
+{
+  const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (process == nullptr) {
+    return 0;
+  }
+  FILETIME created{}, exited{}, kernel{}, user{};
+  const BOOL ok = ::GetProcessTimes(process, &created, &exited, &kernel, &user);
+  ::CloseHandle(process);
+  if (!ok) {
+    return 0;
+  }
+  return (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+}
+
 ForcedLibrary::ForcedLibrary(const std::string& process, const std::string& path,
                              const shared::VoidAllocatorT& alloc)
     : m_processName(process.begin(), process.end(), alloc),
@@ -108,7 +123,7 @@ std::size_t SharedParameters::registeredProcessCount() const
   return m_processList.size();
 }
 
-std::vector<DWORD> SharedParameters::registeredProcesses() const
+std::vector<RegisteredProcess> SharedParameters::registeredProcesses() const
 {
   bi::scoped_lock lock(m_mutex);
   return {m_processList.begin(), m_processList.end()};
@@ -116,8 +131,11 @@ std::vector<DWORD> SharedParameters::registeredProcesses() const
 
 void SharedParameters::registerProcess(DWORD pid)
 {
+  const RegisteredProcess entry{pid, 0, processCreationTime(pid)};
   bi::scoped_lock lock(m_mutex);
-  m_processList.insert(pid);
+  // an entry left by an ended process with the same id is replaced
+  m_processList.erase(entry);
+  m_processList.insert(entry);
 }
 
 void SharedParameters::unregisterProcess(DWORD pid)
@@ -125,7 +143,7 @@ void SharedParameters::unregisterProcess(DWORD pid)
   {
     bi::scoped_lock lock(m_mutex);
 
-    auto itor = m_processList.find(pid);
+    auto itor = m_processList.find(RegisteredProcess{pid, 0, 0});
 
     if (itor != m_processList.end()) {
       m_processList.erase(itor);
@@ -140,7 +158,7 @@ void SharedParameters::forgetProcesses(const std::vector<DWORD>& pids)
 {
   bi::scoped_lock lock(m_mutex);
   for (const DWORD pid : pids) {
-    m_processList.erase(pid);
+    m_processList.erase(RegisteredProcess{pid, 0, 0});
   }
 }
 
