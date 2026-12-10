@@ -957,6 +957,7 @@ ModInfo::Ptr OrganizerCore::installDownload(int index, int priority)
 
   try {
     QString fileName        = m_DownloadManager.getFilePath(index);
+    QString downloadName    = m_DownloadManager.getFileName(index);
     QString gameName        = m_DownloadManager.getGameName(index);
     int modID               = m_DownloadManager.getModID(index);
     int fileID              = m_DownloadManager.getFileInfo(index)->fileID;
@@ -982,9 +983,14 @@ ModInfo::Ptr OrganizerCore::installDownload(int index, int priority)
 
     if (modInfo != nullptr) {
       modInfo->addInstalledFile(modID, fileID);
-      m_DownloadManager.markInstalled(index);
-      if (settings().interface().hideDownloadsAfterInstallation()) {
-        m_DownloadManager.removeDownload(index, false);
+      // the installer runs the event loop, downloads can be added or removed
+      // meanwhile and the index may now point to another download
+      const int downloadIndex = m_DownloadManager.indexByName(downloadName);
+      if (downloadIndex >= 0) {
+        m_DownloadManager.markInstalled(downloadIndex);
+        if (settings().interface().hideDownloadsAfterInstallation()) {
+          m_DownloadManager.removeDownload(downloadIndex, false);
+        }
       }
     }
 
