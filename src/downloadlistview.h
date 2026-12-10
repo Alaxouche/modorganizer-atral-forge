@@ -139,6 +139,7 @@ private slots:
   void issueRemoveFromViewUninstalled();
   void issueQueryInfo(int index);
   void issueQueryInfoMd5(int index);
+  void issueQueryInfoSelected(const QStringList& fileNames);
 
 private:
   DownloadManager* m_Manager;

@@ -257,15 +257,23 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
     if (deletable.size() > 1) {
       const QList<int> finished = selectedDownloadRows(false);
       QList<int> shown, hiddenRows;
-      QStringList installable;
+      QStringList installable, incomplete;
       for (const int row : finished) {
         (m_Manager->isHidden(row) ? hiddenRows : shown).append(row);
         installable.append(m_Manager->getFileName(row));
+        if (m_Manager->isInfoIncomplete(row)) {
+          incomplete.append(m_Manager->getFileName(row));
+        }
       }
 
       if (!installable.isEmpty()) {
         menu.addAction(tr("Install %1 Selected").arg(installable.size()), [=] {
           emit installDownloads(installable);
+        });
+      }
+      if (!incomplete.isEmpty()) {
+        menu.addAction(tr("Query Info for %1 Selected").arg(incomplete.size()), [=] {
+          issueQueryInfoSelected(incomplete);
         });
       }
       menu.addAction(tr("Delete %1 Selected Downloads...").arg(deletable.size()), [=] {
@@ -384,6 +392,40 @@ void DownloadListView::onCustomContextMenu(const QPoint& point)
       issueRestoreToViewAll();
     });
   }
+  // the downloads running or paused now; resuming one is done by its row, which does
+  // not run the event loop, so the rows stay valid while the list is gone through
+  QList<int> running, paused;
+  for (int row = 0; row < m_Manager->numTotalDownloads(); ++row) {
+    const DownloadManager::DownloadState state = m_Manager->getState(row);
+    if (state == DownloadManager::STATE_DOWNLOADING) {
+      running.append(row);
+    } else if (state == DownloadManager::STATE_PAUSED) {
+      paused.append(row);
+    }
+  }
+  if (!running.isEmpty() || !paused.isEmpty()) {
+    all->addSeparator();
+  }
+  if (!running.isEmpty()) {
+    all->addAction(tr("Pause %1 Downloads").arg(running.size()), [=] {
+      for (const int row : running) {
+        if (row < m_Manager->numTotalDownloads() &&
+            m_Manager->getState(row) == DownloadManager::STATE_DOWNLOADING) {
+          issuePause(row);
+        }
+      }
+    });
+  }
+  if (!paused.isEmpty()) {
+    all->addAction(tr("Resume %1 Paused Downloads").arg(paused.size()), [=] {
+      for (const int row : paused) {
+        if (row < m_Manager->numTotalDownloads() &&
+            m_Manager->getState(row) == DownloadManager::STATE_PAUSED) {
+          issueResume(row);
+        }
+      }
+    });
+  }
   all->addSeparator();
   all->addAction(tr("Mark Unused Downloads as Uninstalled..."), [=] {
     emit markUnusedDownloads();
@@ -455,6 +497,19 @@ void DownloadListView::issueQueryInfo(int index)
 void DownloadListView::issueQueryInfoMd5(int index)
 {
   emit queryInfoMd5(index);
+}
+
+// one after the other: each hashes its file under a progress dialog that runs the
+// event loop, during which the list can change, so the rows are found again by name
+void DownloadListView::issueQueryInfoSelected(const QStringList& fileNames)
+{
+  for (const QString& name : fileNames) {
+    const int row = m_Manager->indexByName(name);
+    if (row >= 0 && m_Manager->getState(row) >= DownloadManager::STATE_READY &&
+        m_Manager->isInfoIncomplete(row)) {
+      issueQueryInfoMd5(row);
+    }
+  }
 }
 
 void DownloadListView::issueDelete(int index)
