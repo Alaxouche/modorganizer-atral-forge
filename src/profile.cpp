@@ -269,11 +269,14 @@ void Profile::doWriteModlist()
         } else {
           file->write("-");
         }
-        file->write(modInfo->name().toUtf8());
+        // the internal name: name() is translated for unmanaged mods ("Unmanaged: "),
+        // and readModlist() looks the names up by their internal name
+        file->write(modInfo->internalName().toUtf8());
         file->write("\r\n");
       }
     }
 
+    // a failure is logged and leaves the old file; the next change writes it again
     file.commitIfDifferent(m_LastModlistHash);
   } catch (const std::exception& e) {
     reportError(tr("failed to write mod list: %1").arg(e.what()));
