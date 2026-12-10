@@ -77,6 +77,14 @@ void ModListGlobalContextMenu::populate(OrganizerCore& core, ModListView* view,
 
   addSeparator();
 
+  if (core.modList()->canUndoMove()) {
+    QAction* undo = addAction(tr("Undo last move"), [&core] {
+      core.modList()->undoMove();
+    });
+    undo->setShortcut(QKeySequence::Undo);
+    addSeparator();
+  }
+
   QString enableTxt = tr("Enable all"), disableTxt = tr("Disable all");
 
   if (view->isFilterActive()) {
