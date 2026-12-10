@@ -53,7 +53,31 @@ can load it; the MO2 Atral Forge executable also uses the functions it adds.
      `GetFinalPathNameByHandleW` rejects (Streamline could not find its plugins), and
      8.3 names were made up through `GetShortPathNameW`, which is slow there. Virtual
      entries carry no 8.3 name on any system: the name was the alias of the source
-     directory.
+     directory;
+   - every thread that went through a hook leaked an Event handle when it ended (the
+     barrier's per-thread state was a `boost::thread_specific_ptr`, which Boost tore
+     down by closing a handle through a hook, which made it again): 2,000 short threads
+     left 2,000 handles. The state is now a plain thread-local pointer freed on
+     `DLL_THREAD_DETACH`;
+   - a path that reaches the VFS through an 8.3 alias of one of its folders
+     (`C:\GAMES~1\Skyrim\Data\...`) is looked up by its long names; it missed the tree
+     and went to the disk as it was. The renamed entries of the older listing path no
+     longer get an alias made up through `GetShortPathNameW` on their bare name;
+   - a process ending itself (`ExitProcess`, or `NtTerminateProcess` on itself) removed
+     the hooks and freed the hook context while its other threads could still be inside
+     a hook. It now leaves the process list, writes its counters and lets every hook
+     pass its calls through, and leaves the rest to Windows;
+   - processes that crashed or were killed stayed in the shared process list; they are
+     dropped once seen ended, before their id goes to another process that would then
+     pass for one of the VFS. Connecting and disconnecting are serialized;
+   - `FindFirstFileExW` searches a `\\?\` path as it was given (no length limit, names
+     ending in a dot or a space), and no longer makes a failed search a second time in
+     the folder the tree reroutes the parent to. The first search already lists the
+     virtual folder through the hooks; the second went to the mod's folder on the disk
+     and found what the VFS leaves out (`dir`, `if exist` on a `.mohidden` file).
+
+   The last five come from bug reports by Illustar0 (author of Faster USVFS); the code
+   here is our own.
 7. **Hook counters (diagnostic, off by default).** With an empty file
    `usvfs_stats.enable` next to `usvfs_x64.dll` (the MO2 folder), every hooked process
    writes every 5 s, in `<MO2>\logs\usvfs-stats\`, `<exe>-<pid>.txt` (per hook: calls,
