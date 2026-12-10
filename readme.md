@@ -63,6 +63,32 @@ Times are from the 3,600 mod list on the 2.5.2 branch, where these changes were 
 ### Fixes
 
 - **`msvcp140_atomic_wait.dll`.** The thread pools and the VFS walk wait with `WaitOnAddress` from Windows. With `std::atomic::wait`, MO2 needed a DLL that the official build does not ship, and did not start without it.
+- **Long paths.** The `longPathAware` setting of the manifest was declared in a namespace Windows does not read, so long paths were never enabled.
+
+### Fixes from the upstream issue tracker
+
+These bugs are reported on the [MO2 issue tracker](https://github.com/ModOrganizer2/modorganizer/issues) and are not fixed at `4ba22f0d`.
+
+- **Nexus id of hidden mods** (#2414). An update check of a mod hidden or deleted on Nexus no longer sets its id to -1, and a 503 is no longer taken as a sign that the mod is gone.
+- **Lists written on a full disk** (#1651). QSaveFile keeps the old modlist, plugin and archive lists, but the failure was silent; it is logged.
+- **Mods lost from `modlist.txt`** (#1598, #1945). The internal name of a mod is written, not its display name.
+- **Problems check during a plugin refresh** (#1535). The refresh waits up to 3 s for a running diagnose plugin instead of rebuilding the list under it.
+- **Installed state lost by a query** (#1452, #1851). Querying Nexus info for an installed download kept it marked installed.
+- **Crash when a download is removed during a query** (#1231). The download is looked up again after each dialog and after hashing.
+- **Wrong download marked installed** (#1590). Downloads added or removed during an installation shifted the index.
+- **Downloads on network paths** (#1653). Opening a download or its meta file works on UNC paths.
+- **Redirected downloads** (#2298). A download from an url without a file name takes the name of the url it ended on instead of "unknown".
+- **Restore of the plugin list** (#2448). A plugin list save queued behind a refresh no longer writes the old list over the restored files.
+- **`onFinishedRun` callbacks** (#2280). They run after the refresh that follows a program, so they see its files.
+- **Saves of another profile** (#1681). `startApplication()` with a profile maps the local saves of that profile.
+- **Primary category** (#1481). Setting categories on several mods keeps their primary category unless one is picked.
+- **Forced libraries** (#1768). The switch of an executable is kept when its list is empty.
+- **Data tab sizes** (#1454). Loose files no longer show the size of the archive entry they replace.
+- **Moving several plugins** (#1999, #1991). A master moved with its child stays above it, the selection keeps its order, and a plugin stopped by the master rules is logged.
+- **Mod names from plugins** (#2336). `createMod()` applies the rules of the create mod dialog; a `/` made a mod that could not be removed.
+- **Relative base directory** (#1971). It is relative to the instance folder, not to the working directory.
+- **Update after a canceled one** (#2124). The new installer gets another name when the old one is still in use.
+- **Tutorial tooltips** (#2160). No more Qt warning for the injected `mouse` parameter.
 
 ### Diagnostics
 
@@ -87,6 +113,18 @@ These are for testing and troubleshooting. None is needed in normal use.
 Mod Organizer 2 is the work of its authors and contributors; see the upstream README below. This fork is under the same license (GPL-3.0).
 
 The permanent deletion, proposed install name and hidden LOOT button take ideas from the ModdingLinked and Senjay forks of MO2. They were written again for this fork, and no code was copied.
+
+Code taken from other forks and pull requests, under the same license:
+
+- [ModOrganizer2/modorganizer#2450](https://github.com/ModOrganizer2/modorganizer/pull/2450): disabled locked plugins are not placed;
+- [#2444](https://github.com/ModOrganizer2/modorganizer/pull/2444): plugin author and description decoded as UTF-8, with windows-1252 as the fallback;
+- [#2288](https://github.com/ModOrganizer2/modorganizer/pull/2288): the file list of a mod pointed to destroyed objects (fixed here without the leak of the pull request);
+- [#2406](https://github.com/ModOrganizer2/modorganizer/pull/2406): pending download rows guarded, downloads folder watcher debounced;
+- [#2454](https://github.com/ModOrganizer2/modorganizer/pull/2454): counters that overflowed, plugin rows removed in the mod info dialog, file tree renames and deletions;
+- [#2417](https://github.com/ModOrganizer2/modorganizer/pull/2417), in part: settings and icons cached for painting, cheaper conflict checks, plugin stems computed once per mod;
+- the daescha fork: one change notification for a selection of mods;
+- the iarna fork: size and date of symbolic links in the downloads folder;
+- the mo2-modern fork: one timer for game feature updates.
 
 ## Building
 
